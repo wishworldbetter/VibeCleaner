@@ -26,7 +26,7 @@ enum DockerCLI {
 public enum DockerUsageLister {
     public static func entries(pseudoBase: URL) -> [ScanEntry] {
         guard let text = DockerCLI.run(
-            ["system", "df", "--format", "{{json .}}"], timeout: 8
+            ["system", "df", "--format", "{{json .}}"], timeout: 20
         ) else { return [] }
 
         let labels = [
@@ -63,6 +63,26 @@ public enum DockerUsageLister {
             }
         }
         return 0
+    }
+}
+
+/// OrbStack 条目细化:磁盘镜像文件 → docker 占用分解(+「系统与其他」差额)。
+/// 扫描高峰期 df 常超时,可在扫描结束后调用本方法补拉。
+public enum OrbStackRefresher {
+    public static func refinedEntries(diskEntries: [ScanEntry]) -> [ScanEntry]? {
+        guard let base = diskEntries.first?.url.deletingLastPathComponent() else { return nil }
+        let diskTotal = diskEntries.reduce(Int64(0)) { $0 + $1.size }
+        var breakdown = DockerUsageLister.entries(
+            pseudoBase: base.appendingPathComponent("docker"))
+        guard !breakdown.isEmpty else { return nil }
+
+        let breakdownTotal = breakdown.reduce(Int64(0)) { $0 + $1.size }
+        if diskTotal > breakdownTotal {
+            breakdown.append(ScanEntry(
+                url: base.appendingPathComponent("docker/系统与其他"),
+                size: diskTotal - breakdownTotal))
+        }
+        return breakdown.sorted { $0.size > $1.size }
     }
 }
 

@@ -147,6 +147,29 @@ final class AppModel {
             }
             // 不做任何默认勾选:删什么由用户自己决定。
             isBusy = false
+            refineOrbStackIfNeeded()
+        }
+    }
+
+    /// 扫描高峰期 docker df 常超时导致 OrbStack 只剩一个大镜像文件条目;
+    /// 扫描结束磁盘空闲后补拉一次分解并原位替换。
+    private func refineOrbStackIfNeeded() {
+        guard let current = results.first(where: { $0.rule.id == "tool.orbstack" }),
+              !current.entries.isEmpty,
+              !current.entries.contains(where: { $0.url.path.contains("/docker/") })
+        else { return }
+
+        let diskEntries = current.entries
+        Task {
+            guard let refined = await Task.detached(priority: .utility, operation: {
+                OrbStackRefresher.refinedEntries(diskEntries: diskEntries)
+            }).value else { return }
+
+            if let index = results.firstIndex(where: { $0.rule.id == "tool.orbstack" }) {
+                withAnimation(.snappy) {
+                    results[index] = RuleScanResult(rule: results[index].rule, entries: refined)
+                }
+            }
         }
     }
 

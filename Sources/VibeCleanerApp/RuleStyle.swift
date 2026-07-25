@@ -13,6 +13,10 @@ extension ScanEntry {
         if url.path.contains("/.ollama/"), url.path.contains("/manifests/") {
             return "\(url.deletingLastPathComponent().lastPathComponent):\(url.lastPathComponent)"
         }
+        // OrbStack 未运行时只能看到整个虚拟磁盘镜像,提示用户如何细分
+        if url.lastPathComponent == "data.img.raw" {
+            return "虚拟磁盘镜像 · 启动 OrbStack 后重扫可细分"
+        }
         let name = url.lastPathComponent
         if let dash = name.lastIndex(of: "-") {
             let suffix = name[name.index(after: dash)...]

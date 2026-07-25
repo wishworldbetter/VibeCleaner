@@ -43,23 +43,11 @@ public enum CacheScanner {
                                 .sorted { $0.size > $1.size }
 
                             // OrbStack 的虚拟磁盘从外面看是一个大文件;daemon 在跑时
-                            // 用 docker system df 展示内部分解,差额记为"系统与其他",
-                            // 使条目之和仍等于磁盘实际占用。
-                            if rule.id == "tool.orbstack", let base = urls.first?.deletingLastPathComponent() {
-                                let diskTotal = entries.reduce(0) { $0 + $1.size }
-                                var breakdown = DockerUsageLister.entries(
-                                    pseudoBase: base.appendingPathComponent("docker"))
-                                if !breakdown.isEmpty {
-                                    let breakdownTotal = breakdown.reduce(0) { $0 + $1.size }
-                                    if diskTotal > breakdownTotal {
-                                        breakdown.append(ScanEntry(
-                                            url: base.appendingPathComponent("docker/系统与其他"),
-                                            size: diskTotal - breakdownTotal))
-                                    }
-                                    return RuleScanResult(
-                                        rule: rule,
-                                        entries: breakdown.sorted { $0.size > $1.size })
-                                }
+                            // 用 docker system df 展示内部分解(扫描高峰期若超时,
+                            // 由上层在扫描结束后调 OrbStackRefresher 补拉)。
+                            if rule.id == "tool.orbstack",
+                               let refined = OrbStackRefresher.refinedEntries(diskEntries: entries) {
+                                return RuleScanResult(rule: rule, entries: refined)
                             }
                             return RuleScanResult(rule: rule, entries: entries)
                         }

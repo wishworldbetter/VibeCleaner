@@ -328,7 +328,7 @@ struct SunburstView: View {
                 kind: .rule(res.rule.id),
                 start: angle, end: angle + sweep,
                 band: (inner, baseOuter + relative * (maxOuter - baseOuter)),
-                hue: hue,
+                hue: positionHue(angle, angle + sweep),
                 depth: 2,
                 title: entry.displayName,
                 bytes: entry.size,
