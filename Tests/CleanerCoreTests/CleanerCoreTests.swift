@@ -1,0 +1,202 @@
+import XCTest
+@testable import CleanerCore
+
+final class CleanerCoreTests: XCTestCase {
+    var tempDir: URL!
+
+    override func setUpWithError() throws {
+        tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("vibecleaner-tests-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+    }
+
+    override func tearDownWithError() throws {
+        try? FileManager.default.removeItem(at: tempDir)
+    }
+
+    @discardableResult
+    private func makeFile(_ relativePath: String, bytes: Int = 1024) throws -> URL {
+        let url = tempDir.appendingPathComponent(relativePath)
+        try FileManager.default.createDirectory(
+            at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data(repeating: 0xAB, count: bytes).write(to: url)
+        return url
+    }
+
+    // MARK: - BuiltinRules
+
+    func testRuleIDsAreUnique() {
+        let ids = BuiltinRules.all.map(\.id)
+        XCTAssertEqual(ids.count, Set(ids).count)
+    }
+
+    func testRulePathsStartWithTilde() {
+        for rule in BuiltinRules.all {
+            for path in rule.paths {
+                XCTAssertTrue(path.hasPrefix("~/"), "\(rule.id) 的路径应以 ~/ 开头: \(path)")
+            }
+        }
+    }
+
+    // MARK: - PathExpander
+
+    func testExpandExactPath() throws {
+        let file = try makeFile("a/x.txt")
+        let matches = PathExpander.expand(file.path)
+        XCTAssertEqual(matches.map(\.path), [file.path])
+    }
+
+    func testExpandGlob() throws {
+        try makeFile("proj-a/x.txt")
+        try makeFile("proj-b/x.txt")
+        try makeFile("other/y.txt")
+
+        let matches = PathExpander.expand(tempDir.appendingPathComponent("proj-*").path)
+        XCTAssertEqual(matches.count, 2)
+
+        let nested = PathExpander.expand(tempDir.appendingPathComponent("*/x.txt").path)
+        XCTAssertEqual(nested.count, 2)
+    }
+
+    func testGlobSkipsHiddenFiles() throws {
+        try makeFile("cache/real.bin")
+        try makeFile("cache/.DS_Store")
+
+        let matches = PathExpander.expand(tempDir.appendingPathComponent("cache/*").path)
+        XCTAssertEqual(matches.map(\.lastPathComponent), ["real.bin"])
+    }
+
+    func testExpandMissingPathReturnsEmpty() {
+        let matches = PathExpander.expand(tempDir.appendingPathComponent("nope/*").path)
+        XCTAssertTrue(matches.isEmpty)
+    }
+
+    // MARK: - DirectorySizer
+
+    func testDirectorySize() throws {
+        try makeFile("dir/a.bin", bytes: 200_000)
+        try makeFile("dir/sub/b.bin", bytes: 100_000)
+
+        let size = DirectorySizer.size(of: tempDir.appendingPathComponent("dir"))
+        // 分配大小按块向上取整,应不小于逻辑大小
+        XCTAssertGreaterThanOrEqual(size, 300_000)
+    }
+
+    func testEmptyDirectorySizeIsZero() throws {
+        let empty = tempDir.appendingPathComponent("empty")
+        try FileManager.default.createDirectory(at: empty, withIntermediateDirectories: true)
+        XCTAssertEqual(DirectorySizer.size(of: empty), 0)
+    }
+
+    // MARK: - Cleaner
+
+    func testDryRunDoesNotDelete() throws {
+        let file = try makeFile("keep/f.bin", bytes: 4096)
+        let entry = ScanEntry(url: file, size: 4096)
+
+        let result = Cleaner.clean(entries: [entry], method: .delete, dryRun: true)
+
+        XCTAssertEqual(result.freedBytes, 4096)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: file.path))
+    }
+
+    func testDeleteRemovesFiles() throws {
+        let file = try makeFile("gone/f.bin", bytes: 4096)
+        let entry = ScanEntry(url: file, size: 4096)
+
+        let result = Cleaner.clean(entries: [entry], method: .delete)
+
+        XCTAssertEqual(result.removed.count, 1)
+        XCTAssertTrue(result.failures.isEmpty)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
+    }
+
+    func testFailureIsReportedNotThrown() {
+        let missing = tempDir.appendingPathComponent("never-existed")
+        let entry = ScanEntry(url: missing, size: 0)
+
+        let result = Cleaner.clean(entries: [entry], method: .delete)
+
+        XCTAssertTrue(result.removed.isEmpty)
+        XCTAssertEqual(result.failures.count, 1)
+    }
+
+    // MARK: - OllamaModelLister
+
+    func testOllamaManifestParsing() throws {
+        let models = tempDir.appendingPathComponent("models")
+        let manifestDir = models.appendingPathComponent("manifests/registry.ollama.ai/library/llama3")
+        try FileManager.default.createDirectory(at: manifestDir, withIntermediateDirectories: true)
+        let manifest = """
+        {"config":{"size":500},"layers":[{"size":1000},{"size":2000}]}
+        """
+        try manifest.write(to: manifestDir.appendingPathComponent("8b"), atomically: true, encoding: .utf8)
+
+        let entries = try XCTUnwrap(OllamaModelLister.entries(modelsDir: models))
+        XCTAssertEqual(entries.count, 1)
+        XCTAssertEqual(entries.first?.size, 3500)
+        XCTAssertEqual(entries.first?.url.lastPathComponent, "8b")
+    }
+
+    func testOllamaMissingManifestsReturnsNil() {
+        XCTAssertNil(OllamaModelLister.entries(modelsDir: tempDir.appendingPathComponent("nope")))
+    }
+
+    // MARK: - DockerUsageLister
+
+    func testDockerSizeParsing() {
+        XCTAssertEqual(DockerUsageLister.parseDockerSize("12.28GB"), 12_280_000_000)
+        XCTAssertEqual(DockerUsageLister.parseDockerSize("866.9MB"), 866_900_000)
+        XCTAssertEqual(DockerUsageLister.parseDockerSize("510kB"), 510_000)
+        XCTAssertEqual(DockerUsageLister.parseDockerSize("0B"), 0)
+        XCTAssertEqual(DockerUsageLister.parseDockerSize("垃圾输入"), 0)
+    }
+
+    // MARK: - DockerInventoryLister
+
+    func testDockerInventoryParsing() throws {
+        let json = """
+        {"Images":[{"Repository":"nginx","Tag":"latest","ID":"sha256:abcdef1234567890","Size":"192MB","Containers":"2"},
+                   {"Repository":"<none>","Tag":"<none>","ID":"sha256:feedface0000cafe","Size":"1.14GB","Containers":"0"}],
+         "Containers":[{"Names":"redis","Image":"redis:7.2","Status":"Exited (0) 2 days ago","ID":"c0ffee123456","Size":"63B (virtual 197MB)"}],
+         "Volumes":[{"Name":"pg_data","Links":"1","Size":"1.2GB"}]}
+        """
+        let inventory = try XCTUnwrap(DockerInventoryLister.parse(json))
+
+        XCTAssertEqual(inventory.images.count, 2)
+        // 按大小降序:悬空镜像 1.14GB 在前
+        XCTAssertTrue(inventory.images[0].name.hasPrefix("悬空镜像"))
+        XCTAssertEqual(inventory.images[1].name, "nginx:latest")
+        XCTAssertEqual(inventory.images[1].ref, "abcdef123456")
+
+        XCTAssertEqual(inventory.containers.first?.name, "redis")
+        XCTAssertEqual(inventory.containers.first?.size, 63)
+
+        XCTAssertEqual(inventory.volumes.first?.ref, "pg_data")
+        XCTAssertEqual(inventory.volumes.first?.size, 1_200_000_000)
+    }
+
+    // MARK: - CacheScanner
+
+    func testScannerFindsAndSizesEntries() async throws {
+        try makeFile("cache-a/data.bin", bytes: 50_000)
+        try makeFile("cache-b/data.bin", bytes: 10_000)
+
+        let rule = CleanRule(
+            id: "test.cache", name: "测试缓存", category: .tool,
+            paths: [tempDir.appendingPathComponent("cache-*").path],
+            safety: .safe, note: "")
+
+        var collected: [RuleScanResult] = []
+        for await result in CacheScanner.scan(rules: [rule]) {
+            collected.append(result)
+        }
+
+        XCTAssertEqual(collected.count, 1)
+        let result = try XCTUnwrap(collected.first)
+        XCTAssertEqual(result.entries.count, 2)
+        XCTAssertGreaterThanOrEqual(result.totalSize, 60_000)
+        // 按大小降序
+        XCTAssertGreaterThanOrEqual(result.entries[0].size, result.entries[1].size)
+    }
+}

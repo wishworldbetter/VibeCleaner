@@ -1,0 +1,218 @@
+import SwiftUI
+import Observation
+import CleanerCore
+
+enum SidebarItem: Hashable {
+    /// 总览页。
+    case all
+    /// 某条规则的详情页。
+    case rule(String)
+}
+
+struct VisibleGroup {
+    let category: CleanRule.Category
+    let results: [RuleScanResult]
+    var total: Int64 { results.reduce(0) { $0 + $1.totalSize } }
+    var maxSize: Int64 { results.map(\.totalSize).max() ?? 0 }
+}
+
+enum RuleSelection {
+    case none, partial, all
+}
+
+@MainActor
+@Observable
+final class AppModel {
+    var results: [RuleScanResult] = []
+    /// 以「条目」为粒度的选择(ScanEntry.id 即路径)。
+    var selectedEntryIDs: Set<String> = []
+    var isBusy = false
+    var lastSummary: String?
+    var sidebarSelection: SidebarItem? = .all
+    var showEmptyRules = false
+    /// 正在执行的 Docker 深度清理项。
+    var pruningTarget: DockerPruneTarget?
+    /// Docker 逐项清单(镜像/容器/数据卷)。
+    var dockerInventory: DockerInventory?
+    var isLoadingInventory = false
+
+    private let totalRuleCount = BuiltinRules.all.count
+    var scanProgressText: String { "\(results.count)/\(totalRuleCount)" }
+
+    var totalBytes: Int64 {
+        results.reduce(0) { $0 + $1.totalSize }
+    }
+
+    var selectedBytes: Int64 {
+        results.reduce(0) { sum, result in
+            sum + result.entries
+                .filter { selectedEntryIDs.contains($0.id) }
+                .reduce(0) { $0 + $1.size }
+        }
+    }
+
+    /// 只统计当前扫描结果里仍存在的已选条目。
+    var selectedEntryCount: Int {
+        results.reduce(0) { sum, result in
+            sum + result.entries.filter { selectedEntryIDs.contains($0.id) }.count
+        }
+    }
+
+    func categoryBytes(_ category: CleanRule.Category) -> Int64 {
+        results
+            .filter { $0.rule.category == category }
+            .reduce(0) { $0 + $1.totalSize }
+    }
+
+    /// 侧边栏某分类下要展示的规则(默认隐藏空项),按大小降序。
+    func sidebarResults(for category: CleanRule.Category) -> [RuleScanResult] {
+        var group = results.filter { $0.rule.category == category }
+        if !showEmptyRules {
+            group = group.filter { $0.totalSize > 0 }
+        }
+        return group.sorted { $0.totalSize > $1.totalSize }
+    }
+
+    func result(withID id: String) -> RuleScanResult? {
+        results.first { $0.rule.id == id }
+    }
+
+    /// 总览页的分组结果,按大小降序。
+    var visibleGroups: [VisibleGroup] {
+        CleanRule.Category.allCases.compactMap { category in
+            var group = results.filter { $0.rule.category == category }
+            if !showEmptyRules {
+                group = group.filter { $0.totalSize > 0 }
+            }
+            group.sort { $0.totalSize > $1.totalSize }
+            return group.isEmpty ? nil : VisibleGroup(category: category, results: group)
+        }
+    }
+
+    // MARK: - 选择
+
+    func selection(for result: RuleScanResult) -> RuleSelection {
+        let selected = result.entries.filter { selectedEntryIDs.contains($0.id) }.count
+        if selected == 0 { return .none }
+        return selected == result.entries.count ? .all : .partial
+    }
+
+    func isSelected(_ entry: ScanEntry) -> Bool {
+        selectedEntryIDs.contains(entry.id)
+    }
+
+    /// 规则级复选框:全选 ↔ 全不选(半选状态视为「再点一下全选」)。
+    func toggleRule(_ result: RuleScanResult) {
+        guard result.rule.safety != .reportOnly else { return }
+        let ids = result.entries.map(\.id)
+        withAnimation(.snappy) {
+            if selection(for: result) == .all {
+                selectedEntryIDs.subtract(ids)
+            } else {
+                selectedEntryIDs.formUnion(ids)
+            }
+        }
+    }
+
+    func toggleEntry(_ result: RuleScanResult, _ entryID: String) {
+        guard result.rule.safety != .reportOnly else { return }
+        withAnimation(.snappy) {
+            if selectedEntryIDs.contains(entryID) {
+                selectedEntryIDs.remove(entryID)
+            } else {
+                selectedEntryIDs.insert(entryID)
+            }
+        }
+    }
+
+    // MARK: - 扫描与清理
+
+    func scan() {
+        guard !isBusy else { return }
+        isBusy = true
+        results = []
+        Task {
+            for await result in CacheScanner.scan(rules: BuiltinRules.all) {
+                withAnimation(.snappy) {
+                    results.append(result)
+                }
+            }
+            // 不做任何默认勾选:删什么由用户自己决定。
+            isBusy = false
+        }
+    }
+
+    func loadDockerInventory(force: Bool = false) {
+        guard force || dockerInventory == nil, !isLoadingInventory else { return }
+        isLoadingInventory = true
+        Task {
+            dockerInventory = await Task.detached(priority: .userInitiated) {
+                DockerInventoryLister.fetch()
+            }.value
+            isLoadingInventory = false
+        }
+    }
+
+    /// 删除单个 Docker 镜像/容器/数据卷,完成后刷新清单与总量。
+    func deleteDockerItem(_ item: DockerItem) {
+        guard pruningTarget == nil else { return }
+        Task {
+            let succeeded = await Task.detached(priority: .userInitiated) {
+                DockerItemRemover.remove(item)
+            }.value
+            lastSummary = succeeded
+                ? "已删除 \(item.name),释放 \(Formatting.bytes(item.size))"
+                : "删除 \(item.name) 失败(可能正在使用)"
+            loadDockerInventory(force: true)
+            scan()
+        }
+    }
+
+    /// App 内执行 docker prune,完成后自动重扫。
+    func prune(_ target: DockerPruneTarget) {
+        guard !isBusy, pruningTarget == nil else { return }
+        pruningTarget = target
+        Task {
+            let freed = await Task.detached(priority: .userInitiated) {
+                DockerPruner.prune(target)
+            }.value
+
+            if let freed {
+                lastSummary = "Docker \(target.title)已清理,释放 \(freed)"
+            } else {
+                lastSummary = "清理\(target.title)失败:daemon 未运行或命令出错"
+            }
+            pruningTarget = nil
+            loadDockerInventory(force: true)
+            scan()
+        }
+    }
+
+    func clean(method: CleanMethod) {
+        guard !isBusy else { return }
+        let entries = results
+            .filter { $0.rule.safety != .reportOnly }
+            .flatMap(\.entries)
+            .filter { selectedEntryIDs.contains($0.id) }
+        guard !entries.isEmpty else { return }
+
+        isBusy = true
+        Task {
+            let result = await Task.detached(priority: .userInitiated) {
+                Cleaner.clean(entries: entries, method: method)
+            }.value
+
+            var summary = "已清理 \(Formatting.bytes(result.freedBytes))"
+            if method == .trash {
+                summary += ",清空废纸篓后释放"
+            }
+            if !result.failures.isEmpty {
+                summary += ",\(result.failures.count) 项失败"
+            }
+            lastSummary = summary
+            selectedEntryIDs = []
+            isBusy = false
+            scan()
+        }
+    }
+}

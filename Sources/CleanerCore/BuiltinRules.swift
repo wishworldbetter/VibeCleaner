@@ -1,0 +1,233 @@
+import Foundation
+
+/// 内置清理规则。模式以 `/*` 结尾的按子项清理(保留父目录),
+/// 其余整目录删除(相关工具会自动重建)。
+public enum BuiltinRules {
+    public static let all: [CleanRule] = xcode + packageManagers + tools
+
+    // MARK: - Xcode 与模拟器
+
+    public static let xcode: [CleanRule] = [
+        CleanRule(
+            id: "xcode.derived-data",
+            name: "DerivedData 编译产物",
+            category: .xcode,
+            paths: ["~/Library/Developer/Xcode/DerivedData/*"],
+            safety: .safe,
+            note: "各项目的中间编译产物与索引,重新编译即可再生"),
+        CleanRule(
+            id: "xcode.device-support",
+            name: "真机调试符号 (DeviceSupport)",
+            category: .xcode,
+            paths: [
+                "~/Library/Developer/Xcode/iOS DeviceSupport/*",
+                "~/Library/Developer/Xcode/watchOS DeviceSupport/*",
+                "~/Library/Developer/Xcode/tvOS DeviceSupport/*",
+            ],
+            safety: .safe,
+            note: "按系统版本缓存的调试符号,连接设备时会自动重新生成"),
+        CleanRule(
+            id: "xcode.archives",
+            name: "Archives 打包归档",
+            category: .xcode,
+            paths: ["~/Library/Developer/Xcode/Archives/*/*"],
+            safety: .caution,
+            note: "包含已发布版本的 dSYM,删了将无法符号化对应版本的崩溃日志"),
+        CleanRule(
+            id: "xcode.simulator-caches",
+            name: "模拟器缓存",
+            category: .xcode,
+            paths: ["~/Library/Developer/CoreSimulator/Caches"],
+            safety: .safe,
+            note: "模拟器 dyld 缓存,自动重建"),
+        CleanRule(
+            id: "xcode.xcode-caches",
+            name: "Xcode 自身缓存",
+            category: .xcode,
+            paths: ["~/Library/Caches/com.apple.dt.Xcode"],
+            safety: .safe,
+            note: "Xcode 的下载与索引缓存"),
+        CleanRule(
+            id: "xcode.previews",
+            name: "SwiftUI 预览缓存",
+            category: .xcode,
+            paths: ["~/Library/Developer/Xcode/UserData/Previews/*/*"],
+            safety: .safe,
+            note: "SwiftUI Canvas 预览用的模拟器数据,按预览设备列出"),
+        CleanRule(
+            id: "xcode.xctest-devices",
+            name: "XCTest 测试设备",
+            category: .xcode,
+            paths: ["~/Library/Developer/XCTestDevices/*"],
+            safety: .safe,
+            note: "跑 UI 测试时克隆出的临时模拟器"),
+        CleanRule(
+            id: "xcode.doc-cache",
+            name: "文档缓存",
+            category: .xcode,
+            paths: ["~/Library/Developer/Xcode/DocumentationCache"],
+            safety: .safe,
+            note: "Xcode 文档索引缓存"),
+        CleanRule(
+            id: "xcode.simulator-devices",
+            name: "模拟器设备数据",
+            category: .xcode,
+            paths: ["~/Library/Developer/CoreSimulator/Devices/????????-????-????-????-????????????"],
+            safety: .reportOnly,
+            note: "直接删会损坏模拟器,请用 `xcrun simctl delete unavailable` 清理失效设备"),
+    ]
+
+    // MARK: - 包管理器缓存
+
+    public static let packageManagers: [CleanRule] = [
+        CleanRule(
+            id: "pm.swiftpm",
+            name: "Swift Package Manager",
+            category: .packageManager,
+            paths: ["~/Library/Caches/org.swift.swiftpm"],
+            safety: .safe,
+            note: "SwiftPM 依赖仓库缓存,重新解析依赖时再下载"),
+        CleanRule(
+            id: "pm.cocoapods",
+            name: "CocoaPods",
+            category: .packageManager,
+            paths: ["~/Library/Caches/CocoaPods"],
+            safety: .safe,
+            note: "Pods 下载缓存,pod install 时按需重新下载"),
+        CleanRule(
+            id: "pm.carthage",
+            name: "Carthage",
+            category: .packageManager,
+            paths: ["~/Library/Caches/org.carthage.CarthageKit"],
+            safety: .safe,
+            note: "Carthage 编译与下载缓存"),
+        CleanRule(
+            id: "pm.homebrew",
+            name: "Homebrew",
+            category: .packageManager,
+            paths: ["~/Library/Caches/Homebrew/*"],
+            safety: .safe,
+            note: "已下载的安装包缓存(按包列出),等价于 brew cleanup"),
+        CleanRule(
+            id: "pm.npm",
+            name: "npm",
+            category: .packageManager,
+            paths: ["~/.npm/_cacache"],
+            safety: .safe,
+            note: "npm 内容寻址缓存,安装时按需重新下载"),
+        CleanRule(
+            id: "pm.yarn",
+            name: "Yarn",
+            category: .packageManager,
+            paths: ["~/Library/Caches/Yarn", "~/.yarn/berry/cache"],
+            safety: .safe,
+            note: "Yarn 离线镜像缓存"),
+        CleanRule(
+            id: "pm.pnpm",
+            name: "pnpm store",
+            category: .packageManager,
+            paths: ["~/Library/pnpm/store", "~/.pnpm-store"],
+            safety: .caution,
+            note: "内容寻址存储;已装项目不受影响(硬链接),重装需重新下载"),
+        CleanRule(
+            id: "pm.bun",
+            name: "Bun",
+            category: .packageManager,
+            paths: ["~/.bun/install/cache"],
+            safety: .safe,
+            note: "Bun 安装缓存"),
+        CleanRule(
+            id: "pm.pip",
+            name: "pip",
+            category: .packageManager,
+            paths: ["~/Library/Caches/pip"],
+            safety: .safe,
+            note: "pip 下载缓存"),
+        CleanRule(
+            id: "pm.uv",
+            name: "uv",
+            category: .packageManager,
+            paths: ["~/Library/Caches/uv", "~/.cache/uv"],
+            safety: .safe,
+            note: "uv 的 wheel 与源码缓存"),
+        CleanRule(
+            id: "pm.cargo",
+            name: "Cargo (Rust)",
+            category: .packageManager,
+            paths: ["~/.cargo/registry/cache", "~/.cargo/registry/src"],
+            safety: .safe,
+            note: "已下载的 crate 与解压源码,构建时重新下载"),
+        CleanRule(
+            id: "pm.go-build",
+            name: "Go 构建缓存",
+            category: .packageManager,
+            paths: ["~/Library/Caches/go-build"],
+            safety: .safe,
+            note: "go build 增量缓存,等价于 go clean -cache"),
+        CleanRule(
+            id: "pm.gradle",
+            name: "Gradle",
+            category: .packageManager,
+            paths: ["~/.gradle/caches/*"],
+            safety: .caution,
+            note: "依赖与构建缓存,删除后首次构建会明显变慢"),
+        CleanRule(
+            id: "pm.maven",
+            name: "Maven",
+            category: .packageManager,
+            paths: ["~/.m2/repository"],
+            safety: .caution,
+            note: "本地仓库,删除后所有依赖需重新下载"),
+    ]
+
+    // MARK: - 容器与工具
+
+    public static let tools: [CleanRule] = [
+        CleanRule(
+            id: "tool.playwright",
+            name: "Playwright 浏览器",
+            category: .tool,
+            paths: ["~/Library/Caches/ms-playwright/*"],
+            safety: .safe,
+            note: "测试用浏览器二进制(按内核版本列出),npx playwright install 可重装"),
+        CleanRule(
+            id: "tool.puppeteer",
+            name: "Puppeteer 浏览器",
+            category: .tool,
+            paths: ["~/.cache/puppeteer/*"],
+            safety: .safe,
+            note: "Puppeteer 下载的 Chromium"),
+        CleanRule(
+            id: "tool.electron",
+            name: "Electron",
+            category: .tool,
+            paths: ["~/Library/Caches/electron"],
+            safety: .safe,
+            note: "Electron 预编译包缓存"),
+        CleanRule(
+            id: "tool.docker",
+            name: "Docker Desktop 虚拟磁盘",
+            category: .tool,
+            paths: ["~/Library/Containers/com.docker.docker/Data/vms"],
+            safety: .reportOnly,
+            note: "请用 `docker system prune` 清理镜像/容器,直接删会丢失全部数据"),
+        CleanRule(
+            id: "tool.orbstack",
+            name: "OrbStack 虚拟磁盘",
+            category: .tool,
+            paths: [
+                "~/Library/Group Containers/HUAQ24HBR6.dev.orbstack/data/*.raw",
+                "~/Library/Group Containers/HUAQ24HBR6.dev.orbstack/data/swap.img",
+                "~/.orbstack/data",
+            ],
+            safety: .reportOnly,
+            note: "Docker/Linux 虚拟机磁盘镜像,请用 `docker system prune` 或在 OrbStack 里删镜像/容器来瘦身"),
+        CleanRule(
+            id: "tool.ollama",
+            name: "Ollama 模型",
+            category: .tool,
+            paths: ["~/.ollama/models"],
+            safety: .reportOnly,
+            note: "本地大模型文件,请用 `ollama rm <model>` 按需删除"),
+    ]
+}
