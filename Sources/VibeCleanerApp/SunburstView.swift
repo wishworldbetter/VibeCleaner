@@ -1,38 +1,171 @@
 import SwiftUI
 import CleanerCore
 
-/// 深空旭日图,DaisyDisk 式多层同屏 + 钻取 + 位置彩虹配色:
-/// - 色相跟随扇区在圆周上的位置(红→橙→黄→绿→蓝→紫),外层比内层更浅
-/// - 未选中为高亮度粉彩;选中变鲜艳并发光外扩;「较小/其他」为灰
-/// - 总览三层:分类 → 工具 → 条目簇;点分类聚焦、点工具进入、点条目勾选、点中心返回
+// MARK: - 分段模型(文件内共享)
+
+private enum SegmentKind {
+    case category(CleanRule.Category)
+    case rule(String)
+    case entry(ruleID: String, entryID: String)
+    case other
+}
+
+private struct Segment: Identifiable {
+    let id: String
+    let kind: SegmentKind
+    let start: Double     // 弧度,自顶部顺时针
+    let end: Double
+    let band: (inner: Double, outer: Double)
+    /// 圆周位置色相(nil = 灰色「较小/其他」)
+    let hue: Double?
+    /// 层深:0 内环 1 中环 2 外环(越外越浅)
+    let depth: Int
+    let title: String
+    let bytes: Int64
+    let active: Bool
+    let hint: String?
+}
+
+private enum SunburstDraw {
+    static func lerp(_ a: Double, _ b: Double, _ t: Double) -> Double {
+        a + (b - a) * t
+    }
+
+    /// 钻取时条目簇(deco:)与条目正片同源,按去前缀 id 配对做补间。
+    static func normalize(_ id: String) -> String {
+        id.hasPrefix("deco:") ? String(id.dropFirst(5)) : id
+    }
+
+    static func arcPath(center: CGPoint, rInner: CGFloat, rOuter: CGFloat,
+                        start: Double, end: Double) -> Path {
+        var path = Path()
+        path.addArc(center: center, radius: rOuter,
+                    startAngle: .radians(start), endAngle: .radians(end), clockwise: false)
+        path.addArc(center: center, radius: rInner,
+                    startAngle: .radians(end), endAngle: .radians(start), clockwise: true)
+        path.closeSubpath()
+        return path
+    }
+
+    /// DaisyDisk 式配色:内环最饱和鲜亮,越外越浅;选中变鲜艳,灰色留给「较小/其他」。
+    static func fillColor(for seg: Segment, hovered: Bool) -> Color {
+        guard let hue = seg.hue else {
+            return Color(white: hovered ? 0.62 : 0.42)
+        }
+        if seg.active {
+            return Color(hue: hue, saturation: 0.85, brightness: 1.0)
+        }
+        if hovered {
+            return Color(hue: hue, saturation: 0.72, brightness: 1.0)
+        }
+        let saturation = [0.62, 0.50, 0.38][seg.depth]
+        let brightness = [0.95, 0.98, 1.0][seg.depth]
+        return Color(hue: hue, saturation: saturation, brightness: brightness)
+    }
+}
+
+// MARK: - 带补间的画布(Animatable 驱动角度/半径插值)
+
+private struct MorphCanvas: View, Animatable {
+    var progress: Double
+    let from: [Segment]
+    let to: [Segment]
+    let hoverID: String?
+
+    var animatableData: Double {
+        get { progress }
+        set { progress = newValue }
+    }
+
+    var body: some View {
+        Canvas { context, size in
+            let center = CGPoint(x: size.width / 2, y: size.height / 2)
+            let radius = min(size.width, size.height) / 2 - 10
+            let t = min(max(progress, 0), 1)
+            let settled = t > 0.98
+
+            func draw(_ seg: Segment, start: Double, end: Double,
+                      bandIn: Double, bandOut: Double, alpha: Double) {
+                guard end - start > 0.0008, alpha > 0.03 else { return }
+                let hovered = settled && seg.id == hoverID
+                let rIn = radius * bandIn
+                var rOut = radius * bandOut
+                if settled && (seg.active || hovered) { rOut += 4 }
+
+                let inset = min(0.007, (end - start) / 4)
+                let path = SunburstDraw.arcPath(
+                    center: center, rInner: rIn, rOuter: rOut,
+                    start: start + inset, end: end - inset)
+                let fill = SunburstDraw.fillColor(for: seg, hovered: hovered)
+
+                if settled && (seg.active || hovered) {
+                    context.drawLayer { layer in
+                        layer.addFilter(.blur(radius: 8))
+                        layer.fill(path, with: .color(fill.opacity(0.5)))
+                    }
+                }
+                context.opacity = alpha
+                context.fill(path, with: .radialGradient(
+                    Gradient(colors: [fill.opacity(0.82), fill]),
+                    center: center, startRadius: rIn, endRadius: rOut))
+                context.opacity = 1
+            }
+
+            if t >= 1 || from.isEmpty {
+                for seg in to {
+                    draw(seg, start: seg.start, end: seg.end,
+                         bandIn: seg.band.inner, bandOut: seg.band.outer, alpha: 1)
+                }
+                return
+            }
+
+            let fromByID = Dictionary(
+                from.map { (SunburstDraw.normalize($0.id), $0) },
+                uniquingKeysWith: { a, _ in a })
+            let toIDs = Set(to.map { SunburstDraw.normalize($0.id) })
+
+            // 消失的扇区:向自身中线收拢并淡出
+            for seg in from where !toIDs.contains(SunburstDraw.normalize(seg.id)) {
+                let mid = (seg.start + seg.end) / 2
+                draw(seg,
+                     start: SunburstDraw.lerp(seg.start, mid, t),
+                     end: SunburstDraw.lerp(seg.end, mid, t),
+                     bandIn: seg.band.inner, bandOut: seg.band.outer,
+                     alpha: 1 - t)
+            }
+
+            // 保留的扇区:角度与半径同时补间(旋转展开);新扇区从中线绽放
+            for seg in to {
+                if let old = fromByID[SunburstDraw.normalize(seg.id)] {
+                    draw(seg,
+                         start: SunburstDraw.lerp(old.start, seg.start, t),
+                         end: SunburstDraw.lerp(old.end, seg.end, t),
+                         bandIn: SunburstDraw.lerp(old.band.inner, seg.band.inner, t),
+                         bandOut: SunburstDraw.lerp(old.band.outer, seg.band.outer, t),
+                         alpha: 1)
+                } else {
+                    let mid = (seg.start + seg.end) / 2
+                    draw(seg,
+                         start: SunburstDraw.lerp(mid, seg.start, t),
+                         end: SunburstDraw.lerp(mid, seg.end, t),
+                         bandIn: seg.band.inner, bandOut: seg.band.outer,
+                         alpha: t)
+                }
+            }
+        }
+    }
+}
+
+// MARK: - 旭日图主视图
+
+/// 深空旭日图,DaisyDisk 式多层同屏 + 钻取 + 位置彩虹配色 + 补间动画。
 struct SunburstView: View {
     let model: AppModel
 
     @State private var hoverSegmentID: String?
     @State private var hoverLocation: CGPoint = .zero
-
-    private enum Kind {
-        case category(CleanRule.Category)
-        case rule(String)
-        case entry(ruleID: String, entryID: String)
-        case other
-    }
-
-    private struct Segment: Identifiable {
-        let id: String
-        let kind: Kind
-        let start: Double     // 弧度,自顶部顺时针
-        let end: Double
-        let band: (inner: Double, outer: Double)
-        /// 圆周位置色相(nil = 灰色「较小/其他」)
-        let hue: Double?
-        /// 层深:0 内环 1 中环 2 外环(越外越浅)
-        let depth: Int
-        let title: String
-        let bytes: Int64
-        let active: Bool
-        let hint: String?
-    }
+    @State private var morphFrom: [Segment] = []
+    @State private var morphProgress: Double = 1.0
 
     /// 色相 = 圆周位置(顶部起 0.83 圈色轮,避免首尾都是红)。
     private func positionHue(_ start: Double, _ end: Double) -> Double {
@@ -41,25 +174,27 @@ struct SunburstView: View {
         return (normalized * 0.83).truncatingRemainder(dividingBy: 1)
     }
 
-    // MARK: - 分段构建
+    // MARK: 分段构建
 
-    private var segments: [Segment] {
-        switch model.route {
-        case .overview: overviewSegments
+    private var segments: [Segment] { buildSegments(for: model.route) }
+
+    private func buildSegments(for route: Route) -> [Segment] {
+        switch route {
+        case .overview: overviewSegments()
         case .category(let category): categorySegments(category)
         case .rule(let id): entrySegments(ruleID: id)
         }
     }
 
-    /// 总览:三层同屏。分类 (0.32-0.46) / 工具 (0.48-0.76) / 条目簇 (0.78-0.97)。
-    private var overviewSegments: [Segment] {
+    /// 总览:三层同屏。分类 (0.22-0.46) / 工具 (0.46-0.72) / 条目簇 (0.72-0.96)。
+    private func overviewSegments() -> [Segment] {
         let groups = model.visibleGroups
         let total = groups.reduce(Int64(0)) { $0 + $1.total }
         guard total > 0 else { return [] }
 
-        let catBand = (0.32, 0.46)
-        let ruleBand = (0.48, 0.76)
-        let entryBand = (0.78, 0.97)
+        let catBand = (0.22, 0.46)
+        let ruleBand = (0.46, 0.72)
+        let entryBand = (0.72, 0.96)
         let minRuleSweep = 0.025   // 小于 ~1.4° 的工具并入「较小项目」
 
         var result: [Segment] = []
@@ -79,7 +214,6 @@ struct SunburstView: View {
                 active: group.results.contains { model.selection(for: $0) != .none },
                 hint: "点击聚焦该分类"))
 
-            // 大工具单独成扇区,碎片合并
             var bigRules: [RuleScanResult] = []
             var smallBytes: Int64 = 0
             for res in group.results {
@@ -102,8 +236,6 @@ struct SunburstView: View {
                     bytes: res.totalSize,
                     active: model.selection(for: res) != .none,
                     hint: "点击进入"))
-
-                // 条目簇:在工具的角度范围内向外爆发,继承工具色相
                 result.append(contentsOf: entryDecorations(
                     for: res, span: (ruleAngle, ruleAngle + sweep),
                     band: entryBand, hue: hue, maxCount: 12))
@@ -129,13 +261,13 @@ struct SunburstView: View {
         return result
     }
 
-    /// 分类聚焦:两层。工具 (0.38-0.68) / 条目簇 (0.70-0.95),彩虹重新铺满整圈。
+    /// 分类聚焦:两层。工具 (0.24-0.62) / 条目簇 (0.62-0.94)。
     private func categorySegments(_ category: CleanRule.Category) -> [Segment] {
         guard let group = model.visibleGroups.first(where: { $0.category == category }),
               group.total > 0 else { return [] }
 
-        let ruleBand = (0.38, 0.68)
-        let entryBand = (0.70, 0.95)
+        let ruleBand = (0.24, 0.62)
+        let entryBand = (0.62, 0.94)
 
         var result: [Segment] = []
         var angle = -Double.pi / 2
@@ -190,11 +322,11 @@ struct SunburstView: View {
         return result
     }
 
-    /// 工具聚焦:整圈条目 (0.50-0.97),彩虹按条目位置铺开,点条目 = 勾选。
+    /// 工具聚焦:整圈条目 (0.30-0.94),彩虹按条目位置铺开,点条目 = 勾选。
     private func entrySegments(ruleID: String) -> [Segment] {
         guard let res = model.result(withID: ruleID), res.totalSize > 0 else { return [] }
         let selectable = res.rule.safety != .reportOnly
-        let band = (0.50, 0.97)
+        let band = (0.30, 0.94)
         let maxSegments = 40
 
         let shown = Array(res.entries.prefix(maxSegments))
@@ -237,19 +369,23 @@ struct SunburstView: View {
     /// 中心返回区半径(随聚焦层级放大)。
     private var centerHitRadius: Double {
         switch model.route {
-        case .overview: 0.28
-        case .category: 0.34
-        case .rule: 0.46
+        case .overview: 0.20
+        case .category: 0.22
+        case .rule: 0.28
         }
     }
 
-    // MARK: - 视图
+    // MARK: 视图
 
     var body: some View {
         GeometryReader { geo in
             let segs = segments
             ZStack {
-                canvas(segs)
+                MorphCanvas(
+                    progress: morphProgress,
+                    from: morphFrom,
+                    to: segs,
+                    hoverID: hoverSegmentID)
                 centerLabel
                 if let id = hoverSegmentID, let seg = segs.first(where: { $0.id == id }) {
                     tooltip(for: seg)
@@ -273,68 +409,17 @@ struct SunburstView: View {
                 handleTap(point, in: geo.size, segments: segs)
             }
         }
-    }
-
-    private func canvas(_ segs: [Segment]) -> some View {
-        Canvas { context, size in
-            let center = CGPoint(x: size.width / 2, y: size.height / 2)
-            let radius = min(size.width, size.height) / 2 - 10
-
-            for seg in segs {
-                let hovered = seg.id == hoverSegmentID
-                let rIn = radius * seg.band.inner
-                var rOut = radius * seg.band.outer
-                if seg.active || hovered { rOut += 4 }
-
-                let sweep = seg.end - seg.start
-                let inset = min(0.007, sweep / 4)
-                let path = arcPath(
-                    center: center, rInner: rIn, rOuter: rOut,
-                    start: seg.start + inset, end: seg.end - inset)
-
-                let fill = fillColor(for: seg, hovered: hovered)
-
-                if seg.active || hovered {
-                    context.drawLayer { layer in
-                        layer.addFilter(.blur(radius: 8))
-                        layer.fill(path, with: .color(fill.opacity(0.5)))
-                    }
-                }
-                context.fill(path, with: .radialGradient(
-                    Gradient(colors: [fill.opacity(0.82), fill]),
-                    center: center, startRadius: rIn, endRadius: rOut))
+        .onChange(of: model.route) { oldRoute, _ in
+            // 以旧路由重建旧布局作为补间起点,新布局旋转展开进场
+            morphFrom = buildSegments(for: oldRoute)
+            morphProgress = 0
+            withAnimation(.spring(response: 0.55, dampingFraction: 0.85)) {
+                morphProgress = 1
             }
         }
     }
 
-    /// DaisyDisk 式配色:高亮度粉彩,外层更浅;选中变鲜艳,灰色留给「较小/其他」。
-    private func fillColor(for seg: Segment, hovered: Bool) -> Color {
-        guard let hue = seg.hue else {
-            return Color(white: hovered ? 0.62 : 0.42)
-        }
-        if seg.active {
-            return Color(hue: hue, saturation: 0.85, brightness: 1.0)
-        }
-        if hovered {
-            return Color(hue: hue, saturation: 0.72, brightness: 1.0)
-        }
-        let saturation = [0.60, 0.50, 0.40][seg.depth]
-        let brightness = [0.86, 0.94, 1.0][seg.depth]
-        return Color(hue: hue, saturation: saturation, brightness: brightness)
-    }
-
-    private func arcPath(center: CGPoint, rInner: CGFloat, rOuter: CGFloat,
-                         start: Double, end: Double) -> Path {
-        var path = Path()
-        path.addArc(center: center, radius: rOuter,
-                    startAngle: .radians(start), endAngle: .radians(end), clockwise: false)
-        path.addArc(center: center, radius: rInner,
-                    startAngle: .radians(end), endAngle: .radians(start), clockwise: true)
-        path.closeSubpath()
-        return path
-    }
-
-    // MARK: - 中心
+    // MARK: 中心
 
     @ViewBuilder
     private var centerLabel: some View {
@@ -349,28 +434,25 @@ struct SunburstView: View {
                 switch model.route {
                 case .overview:
                     if model.selectedBytes > 0 {
-                        Text("已选待清理").font(.caption).foregroundStyle(.secondary)
+                        Text("已选待清理").font(.caption2).foregroundStyle(.secondary)
                         bigNumber(model.selectedBytes, gradient: true)
                         Text("共 \(Formatting.bytes(model.totalBytes))")
                             .font(.caption2).foregroundStyle(.tertiary).monospacedDigit()
                     } else {
-                        Text("共发现").font(.caption).foregroundStyle(.secondary)
                         bigNumber(model.totalBytes, gradient: false)
                         Text("点击扇区深入").font(.caption2).foregroundStyle(.tertiary)
                     }
                 case .category(let category):
-                    Text(category.displayName).font(.caption).foregroundStyle(.secondary)
+                    Text(category.displayName).font(.caption2).foregroundStyle(.secondary)
                     bigNumber(model.categoryBytes(category), gradient: false)
-                    backHint
                 case .rule(let id):
                     if let res = model.result(withID: id) {
                         Text(res.rule.name)
-                            .font(.caption)
+                            .font(.caption2)
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
-                            .frame(maxWidth: 150)
+                            .frame(maxWidth: 110)
                         bigNumber(res.totalSize, gradient: model.selection(for: res) != .none)
-                        backHint
                     }
                 }
             }
@@ -380,19 +462,12 @@ struct SunburstView: View {
 
     private func bigNumber(_ bytes: Int64, gradient: Bool) -> some View {
         Text(Formatting.bytes(bytes))
-            .font(.system(size: 26, weight: .bold, design: .rounded))
+            .font(.system(size: 22, weight: .bold, design: .rounded))
             .monospacedDigit()
             .contentTransition(.numericText(value: Double(bytes)))
             .animation(.snappy, value: bytes)
             .foregroundStyle(
                 gradient ? AnyShapeStyle(Theme.accentGradient) : AnyShapeStyle(.primary))
-    }
-
-    private var backHint: some View {
-        Label("点中心返回", systemImage: "arrow.uturn.backward")
-            .font(.caption2)
-            .foregroundStyle(.tertiary)
-            .labelStyle(.titleAndIcon)
     }
 
     private func tooltip(for seg: Segment) -> some View {
@@ -412,7 +487,7 @@ struct SunburstView: View {
                 .stroke(Theme.cardStroke))
     }
 
-    // MARK: - 交互
+    // MARK: 交互
 
     private func hitTest(_ point: CGPoint, in size: CGSize, segments: [Segment]) -> Segment? {
         let center = CGPoint(x: size.width / 2, y: size.height / 2)
@@ -445,9 +520,9 @@ struct SunburstView: View {
         guard let seg = hitTest(point, in: size, segments: segments) else { return }
         switch seg.kind {
         case .category(let category):
-            withAnimation(.snappy) { model.route = .category(category) }
+            model.route = .category(category)
         case .rule(let id):
-            withAnimation(.snappy) { model.route = .rule(id) }
+            model.route = .rule(id)
         case .entry(let ruleID, let entryID):
             guard let res = model.result(withID: ruleID) else { return }
             model.toggleEntry(res, entryID)
@@ -457,18 +532,16 @@ struct SunburstView: View {
     }
 
     private func goBack() {
-        withAnimation(.snappy) {
-            switch model.route {
-            case .overview:
-                break
-            case .category:
+        switch model.route {
+        case .overview:
+            break
+        case .category:
+            model.route = .overview
+        case .rule(let id):
+            if let res = model.result(withID: id) {
+                model.route = .category(res.rule.category)
+            } else {
                 model.route = .overview
-            case .rule(let id):
-                if let res = model.result(withID: id) {
-                    model.route = .category(res.rule.category)
-                } else {
-                    model.route = .overview
-                }
             }
         }
     }

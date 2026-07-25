@@ -13,9 +13,9 @@ struct ContentView: View {
                 topBar
                 HStack(alignment: .top, spacing: 28) {
                     SunburstView(model: model)
-                        .frame(minWidth: 400, maxWidth: 580, maxHeight: .infinity)
-                    rightPanel
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    rightPanel
+                        .frame(width: 540)
                 }
                 .padding(.horizontal, 28)
             }
