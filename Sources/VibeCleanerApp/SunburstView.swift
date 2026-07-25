@@ -58,8 +58,8 @@ private enum SunburstDraw {
         if hovered {
             return Color(hue: hue, saturation: 0.72, brightness: 1.0)
         }
-        let saturation = [0.62, 0.50, 0.38][seg.depth]
-        let brightness = [0.95, 0.98, 1.0][seg.depth]
+        let saturation = [0.68, 0.58, 0.48][seg.depth]
+        let brightness = [0.92, 0.97, 1.0][seg.depth]
         return Color(hue: hue, saturation: saturation, brightness: brightness)
     }
 }
@@ -80,7 +80,7 @@ private struct MorphCanvas: View, Animatable {
     var body: some View {
         Canvas { context, size in
             let center = CGPoint(x: size.width / 2, y: size.height / 2)
-            let radius = min(size.width, size.height) / 2 - 10
+            let radius = min(size.width, size.height) / 2 - 24
             let t = min(max(progress, 0), 1)
             let settled = t > 0.98
 
@@ -92,7 +92,7 @@ private struct MorphCanvas: View, Animatable {
                 var rOut = radius * bandOut
                 if settled && (seg.active || hovered) { rOut += 4 }
 
-                let inset = min(0.007, (end - start) / 4)
+                let inset = min(0.010, (end - start) / 4)
                 let path = SunburstDraw.arcPath(
                     center: center, rInner: rIn, rOuter: rOut,
                     start: start + inset, end: end - inset)
@@ -108,6 +108,20 @@ private struct MorphCanvas: View, Animatable {
                 context.fill(path, with: .radialGradient(
                     Gradient(colors: [fill.opacity(0.82), fill]),
                     center: center, startRadius: rIn, endRadius: rOut))
+
+                // DaisyDisk 式塔状纹理:长尖刺按环高切成砖块
+                if seg.depth == 2, bandOut - bandIn > 0.10 {
+                    var notch = bandIn + 0.06
+                    while notch < bandOut - 0.02 {
+                        var line = Path()
+                        line.addArc(center: center, radius: radius * notch,
+                                    startAngle: .radians(start + inset),
+                                    endAngle: .radians(end - inset), clockwise: false)
+                        context.stroke(line, with: .color(Color(red: 0.02, green: 0.02, blue: 0.05)),
+                                       lineWidth: 2)
+                        notch += 0.06
+                    }
+                }
                 context.opacity = 1
             }
 
@@ -192,9 +206,8 @@ struct SunburstView: View {
         let total = groups.reduce(Int64(0)) { $0 + $1.total }
         guard total > 0 else { return [] }
 
-        let catBand = (0.22, 0.46)
-        let ruleBand = (0.46, 0.72)
-        let entryBand = (0.72, 0.96)
+        let catBand = (0.16, 0.34)
+        let ruleBand = (0.34, 0.58)
         let minRuleSweep = 0.025   // 小于 ~1.4° 的工具并入「较小项目」
 
         var result: [Segment] = []
@@ -238,7 +251,8 @@ struct SunburstView: View {
                     hint: "点击进入"))
                 result.append(contentsOf: entryDecorations(
                     for: res, span: (ruleAngle, ruleAngle + sweep),
-                    band: entryBand, hue: hue, maxCount: 12))
+                    inner: 0.58, baseOuter: 0.64, maxOuter: 0.88,
+                    hue: hue, maxCount: 12))
                 ruleAngle += sweep
             }
 
@@ -266,8 +280,7 @@ struct SunburstView: View {
         guard let group = model.visibleGroups.first(where: { $0.category == category }),
               group.total > 0 else { return [] }
 
-        let ruleBand = (0.24, 0.62)
-        let entryBand = (0.62, 0.94)
+        let ruleBand = (0.18, 0.50)
 
         var result: [Segment] = []
         var angle = -Double.pi / 2
@@ -287,30 +300,34 @@ struct SunburstView: View {
                 hint: "点击进入"))
             result.append(contentsOf: entryDecorations(
                 for: res, span: (angle, angle + sweep),
-                band: entryBand, hue: hue, maxCount: 16))
+                inner: 0.50, baseOuter: 0.57, maxOuter: 0.86,
+                hue: hue, maxCount: 16))
             angle += sweep
         }
         return result
     }
 
-    /// 某工具的条目簇(展示层,点击等同进入该工具)。
+    /// 某工具的条目簇:DaisyDisk 式变长尖刺,越大伸得越远(点击等同进入该工具)。
     private func entryDecorations(
         for res: RuleScanResult, span: (Double, Double),
-        band: (Double, Double), hue: Double, maxCount: Int
+        inner: Double, baseOuter: Double, maxOuter: Double,
+        hue: Double, maxCount: Int
     ) -> [Segment] {
         let sweepTotal = span.1 - span.0
-        guard res.entries.count > 1, sweepTotal > 0.05, res.totalSize > 0 else { return [] }
+        guard res.entries.count > 1, sweepTotal > 0.05, res.totalSize > 0,
+              let largest = res.entries.first?.size, largest > 0 else { return [] }
 
         var result: [Segment] = []
         var angle = span.0
         for entry in res.entries.prefix(maxCount) {
             let sweep = Double(entry.size) / Double(res.totalSize) * sweepTotal
             if sweep < 0.006 { break }  // 已按大小降序,后面只会更小
+            let relative = pow(Double(entry.size) / Double(largest), 0.6)
             result.append(Segment(
                 id: "deco:\(entry.id)",
                 kind: .rule(res.rule.id),
                 start: angle, end: angle + sweep,
-                band: band,
+                band: (inner, baseOuter + relative * (maxOuter - baseOuter)),
                 hue: hue,
                 depth: 2,
                 title: entry.displayName,
@@ -326,21 +343,22 @@ struct SunburstView: View {
     private func entrySegments(ruleID: String) -> [Segment] {
         guard let res = model.result(withID: ruleID), res.totalSize > 0 else { return [] }
         let selectable = res.rule.safety != .reportOnly
-        let band = (0.30, 0.94)
         let maxSegments = 40
 
         let shown = Array(res.entries.prefix(maxSegments))
         let restBytes = res.entries.dropFirst(maxSegments).reduce(Int64(0)) { $0 + $1.size }
 
+        let largest = shown.first?.size ?? 1
         var result: [Segment] = []
         var angle = -Double.pi / 2
         for entry in shown {
             let sweep = Double(entry.size) / Double(res.totalSize) * 2 * .pi
+            let relative = pow(Double(entry.size) / Double(max(largest, 1)), 0.6)
             result.append(Segment(
                 id: entry.id,
                 kind: .entry(ruleID: ruleID, entryID: entry.id),
                 start: angle, end: angle + sweep,
-                band: band,
+                band: (0.22, 0.48 + relative * 0.36),
                 hue: positionHue(angle, angle + sweep),
                 depth: 1,
                 title: entry.displayName,
@@ -355,7 +373,7 @@ struct SunburstView: View {
                 id: "other",
                 kind: .other,
                 start: angle, end: angle + sweep,
-                band: band,
+                band: (0.22, 0.48),
                 hue: nil,
                 depth: 1,
                 title: "其他 \(res.entries.count - maxSegments) 项",
@@ -369,9 +387,9 @@ struct SunburstView: View {
     /// 中心返回区半径(随聚焦层级放大)。
     private var centerHitRadius: Double {
         switch model.route {
-        case .overview: 0.20
-        case .category: 0.22
-        case .rule: 0.28
+        case .overview: 0.15
+        case .category: 0.16
+        case .rule: 0.20
         }
     }
 
@@ -491,7 +509,7 @@ struct SunburstView: View {
 
     private func hitTest(_ point: CGPoint, in size: CGSize, segments: [Segment]) -> Segment? {
         let center = CGPoint(x: size.width / 2, y: size.height / 2)
-        let radius = min(size.width, size.height) / 2 - 10
+        let radius = min(size.width, size.height) / 2 - 24
         guard radius > 0 else { return nil }
         let dx = point.x - center.x
         let dy = point.y - center.y
@@ -508,7 +526,7 @@ struct SunburstView: View {
 
     private func handleTap(_ point: CGPoint, in size: CGSize, segments: [Segment]) {
         let center = CGPoint(x: size.width / 2, y: size.height / 2)
-        let radius = min(size.width, size.height) / 2 - 10
+        let radius = min(size.width, size.height) / 2 - 24
         let distance = hypot(point.x - center.x, point.y - center.y)
 
         // 点中心圆:逐级返回
