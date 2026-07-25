@@ -228,6 +228,6 @@ public enum BuiltinRules {
             category: .tool,
             paths: ["~/.ollama/models"],
             safety: .reportOnly,
-            note: "本地大模型文件,请用 `ollama rm <model>` 按需删除"),
+            note: "本地大模型权重,按模型列出,点行尾垃圾桶单个删除(ollama rm)"),
     ]
 }

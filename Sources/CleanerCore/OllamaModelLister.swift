@@ -39,3 +39,21 @@ public enum OllamaModelLister {
         return result.sorted { $0.size > $1.size }
     }
 }
+
+/// App 内执行 `ollama rm <model>` 删除单个模型。
+public enum OllamaModelRemover {
+    /// 从 manifest 路径推出模型名:…/manifests/<registry>/<ns>/<模型>/<tag> → "模型:tag"。
+    public static func modelName(for url: URL) -> String? {
+        guard url.path.contains("/manifests/") else { return nil }
+        return "\(url.deletingLastPathComponent().lastPathComponent):\(url.lastPathComponent)"
+    }
+
+    public static func remove(model: String) -> Bool {
+        guard let binary = CommandRunner.findBinary([
+            "/usr/local/bin/ollama",
+            "/opt/homebrew/bin/ollama",
+            "/Applications/Ollama.app/Contents/Resources/ollama",
+        ]) else { return false }
+        return CommandRunner.run(binary: binary, arguments: ["rm", model], timeout: 60) != nil
+    }
+}

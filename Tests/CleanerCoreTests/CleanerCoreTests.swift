@@ -138,6 +138,13 @@ final class CleanerCoreTests: XCTestCase {
         XCTAssertEqual(entries.first?.url.lastPathComponent, "8b")
     }
 
+    func testOllamaModelNameFromManifestPath() {
+        let url = URL(fileURLWithPath:
+            "/Users/x/.ollama/models/manifests/registry.ollama.ai/library/llama3/8b")
+        XCTAssertEqual(OllamaModelRemover.modelName(for: url), "llama3:8b")
+        XCTAssertNil(OllamaModelRemover.modelName(for: URL(fileURLWithPath: "/tmp/whatever")))
+    }
+
     func testOllamaMissingManifestsReturnsNil() {
         XCTAssertNil(OllamaModelLister.entries(modelsDir: tempDir.appendingPathComponent("nope")))
     }

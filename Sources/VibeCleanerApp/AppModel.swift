@@ -168,6 +168,20 @@ final class AppModel {
         }
     }
 
+    /// 删除单个 Ollama 模型(ollama rm),完成后重扫。
+    func deleteOllamaModel(_ entry: ScanEntry) {
+        guard let name = OllamaModelRemover.modelName(for: entry.url) else { return }
+        Task {
+            let succeeded = await Task.detached(priority: .userInitiated) {
+                OllamaModelRemover.remove(model: name)
+            }.value
+            lastSummary = succeeded
+                ? "已删除模型 \(name),释放 \(Formatting.bytes(entry.size))"
+                : "删除 \(name) 失败:Ollama 未在运行或找不到 CLI"
+            scan()
+        }
+    }
+
     /// App 内执行 docker prune,完成后自动重扫。
     func prune(_ target: DockerPruneTarget) {
         guard !isBusy, pruningTarget == nil else { return }

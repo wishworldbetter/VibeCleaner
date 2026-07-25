@@ -374,6 +374,7 @@ private struct RuleDetailView: View {
 
     @State private var confirmVolumePrune = false
     @State private var pendingDelete: DockerItem?
+    @State private var pendingModelDelete: ScanEntry?
     @State private var imagesExpanded = true
     @State private var containersExpanded = false
     @State private var volumesExpanded = true
@@ -400,7 +401,8 @@ private struct RuleDetailView: View {
             VStack(alignment: .leading, spacing: 18) {
                 header
 
-                if rule.safety == .reportOnly && !hasDockerBreakdown {
+                // 有逐项删除能力的规则(Docker、Ollama)不再显示"仅报告"提示框
+                if rule.safety == .reportOnly && !hasDockerBreakdown && rule.id != "tool.ollama" {
                     reportOnlyBox
                 }
 
@@ -692,7 +694,8 @@ private struct RuleDetailView: View {
                     entry: entry,
                     result: result,
                     model: model,
-                    maxSize: result.entries.first?.size ?? 0
+                    maxSize: result.entries.first?.size ?? 0,
+                    onDelete: rule.id == "tool.ollama" ? { pendingModelDelete = entry } : nil
                 )
                 if entry.id != result.entries.last?.id {
                     Divider().padding(.leading, 44)
@@ -702,6 +705,23 @@ private struct RuleDetailView: View {
         .background(Color(nsColor: .controlBackgroundColor))
         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         .shadow(color: .black.opacity(0.08), radius: 2, y: 1)
+        .confirmationDialog(
+            "删除模型 \(pendingModelDelete.flatMap { OllamaModelRemover.modelName(for: $0.url) } ?? "")?",
+            isPresented: Binding(
+                get: { pendingModelDelete != nil },
+                set: { if !$0 { pendingModelDelete = nil } }
+            )
+        ) {
+            Button("删除", role: .destructive) {
+                if let entry = pendingModelDelete {
+                    model.deleteOllamaModel(entry)
+                }
+                pendingModelDelete = nil
+            }
+            Button("取消", role: .cancel) { pendingModelDelete = nil }
+        } message: {
+            Text("将执行 ollama rm,需要时须重新下载模型。")
+        }
     }
 }
 
@@ -712,6 +732,8 @@ private struct DetailEntryRow: View {
     let result: RuleScanResult
     let model: AppModel
     let maxSize: Int64
+    /// 提供则在行尾显示垃圾桶(如 Ollama 逐模型删除)。
+    var onDelete: (() -> Void)?
 
     @State private var hovering = false
 
@@ -761,6 +783,15 @@ private struct DetailEntryRow: View {
                 Text(Formatting.bytes(entry.size))
                     .monospacedDigit()
                     .foregroundStyle(.secondary)
+
+                if let onDelete {
+                    Button(action: onDelete) {
+                        Image(systemName: "trash")
+                            .foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.borderless)
+                    .help("删除 \(entry.displayName)")
+                }
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 9)
