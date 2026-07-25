@@ -2,10 +2,12 @@ import SwiftUI
 import Observation
 import CleanerCore
 
-enum SidebarItem: Hashable {
-    /// 总览页。
-    case all
-    /// 某条规则的详情页。
+enum Route: Hashable {
+    /// 总览(星图两环,右侧全部规则卡片)。
+    case overview
+    /// 聚焦某个分类(星图只显示该分类的工具)。
+    case category(CleanRule.Category)
+    /// 聚焦某条规则(星图显示其条目,右侧详情面板)。
     case rule(String)
 }
 
@@ -28,7 +30,7 @@ final class AppModel {
     var selectedEntryIDs: Set<String> = []
     var isBusy = false
     var lastSummary: String?
-    var sidebarSelection: SidebarItem? = .all
+    var route: Route = .overview
     var showEmptyRules = false
     /// 正在执行的 Docker 深度清理项。
     var pruningTarget: DockerPruneTarget?
@@ -62,15 +64,6 @@ final class AppModel {
         results
             .filter { $0.rule.category == category }
             .reduce(0) { $0 + $1.totalSize }
-    }
-
-    /// 侧边栏某分类下要展示的规则(默认隐藏空项),按大小降序。
-    func sidebarResults(for category: CleanRule.Category) -> [RuleScanResult] {
-        var group = results.filter { $0.rule.category == category }
-        if !showEmptyRules {
-            group = group.filter { $0.totalSize > 0 }
-        }
-        return group.sorted { $0.totalSize > $1.totalSize }
     }
 
     func result(withID id: String) -> RuleScanResult? {
@@ -107,6 +100,21 @@ final class AppModel {
         let ids = result.entries.map(\.id)
         withAnimation(.snappy) {
             if selection(for: result) == .all {
+                selectedEntryIDs.subtract(ids)
+            } else {
+                selectedEntryIDs.formUnion(ids)
+            }
+        }
+    }
+
+    /// 分类级切换:该分类下所有可选条目 全选 ↔ 全不选(旭日图内环点击)。
+    func toggleCategory(_ category: CleanRule.Category) {
+        let ids = results
+            .filter { $0.rule.category == category && $0.rule.safety != .reportOnly }
+            .flatMap { $0.entries.map(\.id) }
+        guard !ids.isEmpty else { return }
+        withAnimation(.snappy) {
+            if Set(ids).isSubset(of: selectedEntryIDs) {
                 selectedEntryIDs.subtract(ids)
             } else {
                 selectedEntryIDs.formUnion(ids)

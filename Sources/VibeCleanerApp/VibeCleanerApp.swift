@@ -9,8 +9,8 @@ struct VibeCleanerApp: App {
         WindowGroup("VibeCleaner") {
             ContentView()
         }
-        .windowToolbarStyle(.unified)
-        .defaultSize(width: 1020, height: 660)
+        .windowStyle(.hiddenTitleBar)
+        .defaultSize(width: 1200, height: 760)
         .windowResizability(.contentMinSize)
     }
 }

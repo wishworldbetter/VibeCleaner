@@ -1,9 +1,9 @@
-// swift-tools-version: 5.9
+// swift-tools-version: 6.0
 import PackageDescription
 
 let package = Package(
     name: "VibeCleaner",
-    platforms: [.macOS(.v14)],
+    platforms: [.macOS(.v15)],
     products: [
         .library(name: "CleanerCore", targets: ["CleanerCore"]),
         .executable(name: "VibeCleaner", targets: ["VibeCleanerApp"]),
@@ -15,5 +15,6 @@ let package = Package(
             dependencies: ["CleanerCore"]
         ),
         .testTarget(name: "CleanerCoreTests", dependencies: ["CleanerCore"]),
-    ]
+    ],
+    swiftLanguageModes: [.v5]
 )
