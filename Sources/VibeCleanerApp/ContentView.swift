@@ -355,8 +355,14 @@ private struct RuleDetailPanel: View {
 
                 if rule.id == "tool.orbstack" && !hasDockerBreakdown {
                     orbStackOffBanner
-                } else if rule.safety == .reportOnly && !hasDockerBreakdown && rule.id != "tool.ollama" {
+                } else if rule.safety == .reportOnly && !hasDockerBreakdown
+                            && rule.id != "tool.ollama"
+                            && MaintenanceCommands.command(for: rule.id) == nil {
                     reportOnlyBox
+                }
+
+                if let command = MaintenanceCommands.command(for: rule.id) {
+                    maintenanceCard(command)
                 }
 
                 if hasDockerBreakdown {
@@ -619,6 +625,37 @@ private struct RuleDetailPanel: View {
         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .stroke(Theme.cardStroke))
+    }
+
+    /// 推荐维护命令卡片:显示命令原文,App 内一键执行。
+    private func maintenanceCard(_ command: MaintenanceCommand) -> some View {
+        HStack(alignment: .center, spacing: 12) {
+            Image(systemName: "terminal.fill")
+                .foregroundStyle(.teal)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(command.command)
+                    .font(.system(.callout, design: .monospaced).weight(.medium))
+                Text(command.detail)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            Spacer()
+            if model.runningCommandRuleID == command.id {
+                HStack(spacing: 6) {
+                    ProgressView().controlSize(.small)
+                    Text("执行中…").font(.caption).foregroundStyle(.secondary)
+                }
+            } else {
+                Button("运行") { model.runMaintenance(command) }
+                    .disabled(model.isBusy || model.runningCommandRuleID != nil)
+            }
+        }
+        .padding(12)
+        .background(Theme.card)
+        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
                 .stroke(Theme.cardStroke))
     }
 

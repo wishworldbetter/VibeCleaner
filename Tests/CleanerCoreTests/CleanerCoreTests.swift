@@ -149,6 +149,16 @@ final class CleanerCoreTests: XCTestCase {
         XCTAssertNil(OllamaModelLister.entries(modelsDir: tempDir.appendingPathComponent("nope")))
     }
 
+    // MARK: - MaintenanceCommands
+
+    func testMaintenanceCommandRegistry() {
+        XCTAssertEqual(MaintenanceCommands.command(for: "pm.pnpm")?.command, "pnpm store prune")
+        XCTAssertEqual(
+            MaintenanceCommands.command(for: "xcode.simulator-devices")?.command,
+            "xcrun simctl delete unavailable")
+        XCTAssertNil(MaintenanceCommands.command(for: "pm.npm"))
+    }
+
     // MARK: - DockerUsageLister
 
     func testDockerSizeParsing() {

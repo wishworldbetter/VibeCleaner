@@ -39,7 +39,8 @@ final class AppModel {
     var isLoadingInventory = false
 
     private let totalRuleCount = BuiltinRules.all.count
-    var scanProgressText: String { "\(results.count)/\(totalRuleCount)" }
+    private var scannedRuleCount = 0
+    var scanProgressText: String { "\(scannedRuleCount)/\(totalRuleCount)" }
 
     var totalBytes: Int64 {
         results.reduce(0) { $0 + $1.totalSize }
@@ -135,15 +136,25 @@ final class AppModel {
 
     // MARK: - 扫描与清理
 
+    /// 扫描结果原位落位:已有该规则则替换,否则追加(避免整屏清空闪烁)。
+    private func apply(_ result: RuleScanResult) {
+        withAnimation(.snappy) {
+            if let index = results.firstIndex(where: { $0.rule.id == result.rule.id }) {
+                results[index] = result
+            } else {
+                results.append(result)
+            }
+        }
+    }
+
     func scan() {
         guard !isBusy else { return }
         isBusy = true
-        results = []
+        scannedRuleCount = 0
         Task {
             for await result in CacheScanner.scan(rules: BuiltinRules.all) {
-                withAnimation(.snappy) {
-                    results.append(result)
-                }
+                scannedRuleCount += 1
+                apply(result)
             }
             // 不做任何默认勾选:删什么由用户自己决定。
             isBusy = false
@@ -151,7 +162,39 @@ final class AppModel {
         }
     }
 
+    /// 定向重扫:只刷新受影响的规则,其余数据纹丝不动。
+    func rescanRules(_ ids: Set<String>) {
+        let rules = BuiltinRules.all.filter { ids.contains($0.id) }
+        guard !rules.isEmpty else { return }
+        Task {
+            for await result in CacheScanner.scan(rules: rules) {
+                apply(result)
+            }
+            if ids.contains("tool.orbstack") {
+                refineOrbStackIfNeeded()
+            }
+        }
+    }
+
     var isStartingOrbStack = false
+    /// 正在执行推荐维护命令的规则 id。
+    var runningCommandRuleID: String?
+
+    /// App 内执行工具的官方维护命令(pnpm store prune 等),完成后重扫。
+    func runMaintenance(_ command: MaintenanceCommand) {
+        guard runningCommandRuleID == nil, !isBusy else { return }
+        runningCommandRuleID = command.id
+        Task {
+            let succeeded = await Task.detached(priority: .userInitiated) {
+                MaintenanceCommands.run(command)
+            }.value
+            lastSummary = succeeded
+                ? "已执行 \(command.command)"
+                : "\(command.command) 执行失败(命令不存在或报错)"
+            runningCommandRuleID = nil
+            rescanRules([command.id])
+        }
+    }
 
     /// 用户明确要求时才拉起 OrbStack,起来后自动细分并加载清单。
     func startOrbStack() {
@@ -231,7 +274,7 @@ final class AppModel {
             lastSummary = succeeded
                 ? "已删除模型 \(name),释放 \(Formatting.bytes(entry.size))"
                 : "删除 \(name) 失败:Ollama 未在运行或找不到 CLI"
-            scan()
+            rescanRules(["tool.ollama"])
         }
     }
 
@@ -251,7 +294,7 @@ final class AppModel {
             }
             pruningTarget = nil
             loadDockerInventory(force: true)
-            scan()
+            rescanRules(["tool.orbstack"])
         }
     }
 
@@ -262,6 +305,9 @@ final class AppModel {
             .flatMap(\.entries)
             .filter { selectedEntryIDs.contains($0.id) }
         guard !entries.isEmpty else { return }
+        let affectedRuleIDs = Set(results
+            .filter { res in res.entries.contains { selectedEntryIDs.contains($0.id) } }
+            .map(\.rule.id))
 
         isBusy = true
         Task {
@@ -279,7 +325,7 @@ final class AppModel {
             lastSummary = summary
             selectedEntryIDs = []
             isBusy = false
-            scan()
+            rescanRules(affectedRuleIDs)
         }
     }
 }
