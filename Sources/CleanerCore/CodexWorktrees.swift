@@ -89,12 +89,26 @@ public enum WorktreeDiscovery {
 
     /// 采集单个 worktree 的状态与大小。请在后台线程调用。
     static func collectInfo(path: URL, parent: URL) -> WorktreeInfo {
-        let branch = runGit(["-C", path.path, "rev-parse", "--abbrev-ref", "HEAD"])?
+        var branch = runGit(["-C", path.path, "rev-parse", "--abbrev-ref", "HEAD"])?
             .trimmingCharacters(in: .whitespacesAndNewlines)
+        if branch == "HEAD" {
+            // 游离检出:显示短 SHA 比字面 "HEAD" 有用得多
+            let sha = runGit(["-C", path.path, "rev-parse", "--short", "HEAD"])?
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            branch = sha.map { "分离 " + $0 }
+        }
+
         let dirty = runGit(["-C", path.path, "status", "--porcelain"])
             .map { $0.split(separator: "\n").count } ?? 0
-        let unpushed = runGit(["-C", path.path, "rev-list", "--count", "@{upstream}..HEAD"])
-            .flatMap { Int($0.trimmingCharacters(in: .whitespacesAndNewlines)) }
+
+        // 未推送 = HEAD 上不存在于任何远端分支的提交数(不依赖上游设置,
+        // 游离 HEAD 也能判);仓库没有远端时无从对照 → nil。
+        let hasRemote = !(runGit(["-C", path.path, "remote"]) ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let unpushed: Int? = hasRemote
+            ? runGit(["-C", path.path, "rev-list", "--count", "HEAD", "--not", "--remotes"])
+                .flatMap { Int($0.trimmingCharacters(in: .whitespacesAndNewlines)) }
+            : nil
 
         return WorktreeInfo(
             path: path,

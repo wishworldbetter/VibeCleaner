@@ -685,7 +685,7 @@ private struct RuleDetailPanel: View {
                     if let info = pendingWorktreeDelete, info.isRisky {
                         Text("该 worktree 有 \(info.dirtyFiles) 个未提交改动"
                             + ((info.unpushedCommits ?? 0) > 0 ? "、\(info.unpushedCommits!) 个未推送提交" : "")
-                            + (info.unpushedCommits == nil ? "、且无上游分支" : "")
+                            + (info.unpushedCommits == nil ? "、且仓库无远端可对照" : "")
                             + ",将以 --force 删除,这些工作会永久丢失。")
                     } else {
                         Text("干净 worktree:提交都在主仓/远端,git worktree remove 可安全删除。")
@@ -756,15 +756,19 @@ private struct RuleDetailPanel: View {
                     }
                     if info.dirtyFiles > 0 {
                         worktreeBadge("\(info.dirtyFiles) 未提交", .orange)
+                            .help("有 \(info.dirtyFiles) 个文件改动尚未 commit,删除会丢失")
                     }
                     if let unpushed = info.unpushedCommits, unpushed > 0 {
                         worktreeBadge("\(unpushed) 未推送", .orange)
+                            .help("有 \(unpushed) 个提交不在任何远端分支上,删除后无法找回")
                     }
                     if info.unpushedCommits == nil {
-                        worktreeBadge("无上游", .gray)
+                        worktreeBadge("无远端", .gray)
+                            .help("仓库没有配置远端,无法判断提交是否已备份;删除前请自行确认")
                     }
                     if !info.isRisky {
                         worktreeBadge("干净", .green)
+                            .help("没有未提交改动,所有提交都已在远端分支上,可安全删除")
                     }
                 }
                 Text(abbreviatePath(info.path.path))
