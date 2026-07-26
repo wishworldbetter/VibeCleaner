@@ -53,13 +53,13 @@ private enum SunburstDraw {
             return Color(white: hovered ? 0.62 : 0.42)
         }
         if seg.active {
-            return Color(hue: hue, saturation: 0.85, brightness: 1.0)
+            return Color(hue: hue, saturation: 0.78, brightness: 1.0)
         }
         if hovered {
-            return Color(hue: hue, saturation: 0.72, brightness: 1.0)
+            return Color(hue: hue, saturation: 0.62, brightness: 1.0)
         }
-        let saturation = [0.68, 0.58, 0.48][seg.depth]
-        let brightness = [0.92, 0.97, 1.0][seg.depth]
+        let saturation = [0.52, 0.46, 0.40][seg.depth]
+        let brightness = [0.94, 0.97, 1.0][seg.depth]
         return Color(hue: hue, saturation: saturation, brightness: brightness)
     }
 }
@@ -105,9 +105,8 @@ private struct MorphCanvas: View, Animatable {
                     }
                 }
                 context.opacity = alpha
-                context.fill(path, with: .radialGradient(
-                    Gradient(colors: [fill.opacity(0.82), fill]),
-                    center: center, startRadius: rIn, endRadius: rOut))
+                // 纯平色填充(DaisyDisk 式):扇区内部无渐变,避免"鼓起"的立体错觉
+                context.fill(path, with: .color(fill))
 
                 // DaisyDisk 式塔状纹理:长尖刺按环高切成砖块
                 if seg.depth == 2, bandOut - bandIn > 0.15 {
@@ -185,8 +184,8 @@ struct SunburstView: View {
     /// 顺时针 黄 → 橙 → 红 → 粉 → 紫 → 蓝,发灰的青色只在收尾快速掠过。
     /// 数值递减穿过 0 表示沿色轮反向走,取模回 [0,1)。
     private static let hueStops: [(u: Double, hue: Double)] = [
-        (0.00, 0.35), (0.25, 0.20), (0.38, 0.12), (0.50, 0.02),
-        (0.62, -0.08), (0.75, -0.20), (0.88, -0.32), (1.00, -0.42),
+        (0.00, 0.385), (0.25, 0.23), (0.38, 0.13), (0.50, 0.02),
+        (0.62, -0.08), (0.75, -0.20), (0.88, -0.32), (1.00, -0.415),
     ]
 
     private func positionHue(_ start: Double, _ end: Double, offset: Double = 0) -> Double {
