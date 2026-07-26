@@ -718,9 +718,19 @@ private struct RuleDetailPanel: View {
         return parts.count >= 2 ? String(parts[1]) : nil
     }
 
+    /// 条目过多时只展示大头(≥100 MB),避免几百行小缓存目录拖垮渲染。
+    private var displayedEntries: [ScanEntry] {
+        guard result.entries.count > 60 else { return result.entries }
+        return result.entries.filter { $0.size >= 100 * 1024 * 1024 }
+    }
+
     private var entriesCard: some View {
-        VStack(spacing: 0) {
-            ForEach(result.entries) { entry in
+        let displayed = displayedEntries
+        let hiddenCount = result.entries.count - displayed.count
+        let hiddenBytes = result.totalSize - displayed.reduce(Int64(0)) { $0 + $1.size }
+
+        return LazyVStack(spacing: 0) {
+            ForEach(displayed) { entry in
                 DetailEntryRow(
                     entry: entry,
                     result: result,
@@ -728,9 +738,18 @@ private struct RuleDetailPanel: View {
                     maxSize: result.entries.first?.size ?? 0,
                     onDelete: entryDeleteSupported ? { pendingModelDelete = entry } : nil
                 )
-                if entry.id != result.entries.last?.id {
+                if entry.id != displayed.last?.id {
                     Divider().padding(.leading, 44)
                 }
+            }
+            if hiddenCount > 0 {
+                Divider().padding(.leading, 44)
+                Text("其余 \(hiddenCount) 项共 \(Formatting.bytes(hiddenBytes))(单个 < 100 MB),可用上方「全选」整组勾选")
+                    .font(.caption)
+                    .foregroundStyle(.tertiary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 8)
             }
         }
         .background(Theme.card)

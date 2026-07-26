@@ -3,7 +3,7 @@ import Foundation
 /// 内置清理规则。模式以 `/*` 结尾的按子项清理(保留父目录),
 /// 其余整目录删除(相关工具会自动重建)。
 public enum BuiltinRules {
-    public static let all: [CleanRule] = xcode + packageManagers + tools
+    public static let all: [CleanRule] = xcode + packageManagers + tools + system
 
     // MARK: - Xcode 与模拟器
 

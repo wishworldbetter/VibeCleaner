@@ -110,16 +110,16 @@ private struct MorphCanvas: View, Animatable {
                     center: center, startRadius: rIn, endRadius: rOut))
 
                 // DaisyDisk 式塔状纹理:长尖刺按环高切成砖块
-                if seg.depth == 2, bandOut - bandIn > 0.10 {
-                    var notch = bandIn + 0.06
-                    while notch < bandOut - 0.02 {
+                if seg.depth == 2, bandOut - bandIn > 0.15 {
+                    var notch = bandIn + 0.14
+                    while notch < bandOut - 0.03 {
                         var line = Path()
                         line.addArc(center: center, radius: radius * notch,
                                     startAngle: .radians(start + inset),
                                     endAngle: .radians(end - inset), clockwise: false)
                         context.stroke(line, with: .color(Color(red: 0.02, green: 0.02, blue: 0.05)),
                                        lineWidth: 2)
-                        notch += 0.06
+                        notch += 0.14
                     }
                 }
                 context.opacity = 1
@@ -206,8 +206,8 @@ struct SunburstView: View {
         let total = groups.reduce(Int64(0)) { $0 + $1.total }
         guard total > 0 else { return [] }
 
-        let catBand = (0.16, 0.34)
-        let ruleBand = (0.34, 0.58)
+        let catBand = (0.17, 0.31)
+        let ruleBand = (0.31, 0.45)
         let minRuleSweep = 0.025   // 小于 ~1.4° 的工具并入「较小项目」
 
         var result: [Segment] = []
@@ -251,7 +251,7 @@ struct SunburstView: View {
                     hint: "点击进入"))
                 result.append(contentsOf: entryDecorations(
                     for: res, span: (ruleAngle, ruleAngle + sweep),
-                    inner: 0.58, baseOuter: 0.64, maxOuter: 0.88,
+                    inner: 0.45, baseOuter: 0.59, maxOuter: 0.92,
                     hue: hue, maxCount: 12))
                 ruleAngle += sweep
             }
@@ -300,7 +300,7 @@ struct SunburstView: View {
                 hint: "点击进入"))
             result.append(contentsOf: entryDecorations(
                 for: res, span: (angle, angle + sweep),
-                inner: 0.50, baseOuter: 0.57, maxOuter: 0.86,
+                inner: 0.36, baseOuter: 0.50, maxOuter: 0.90,
                 hue: hue, maxCount: 16))
             angle += sweep
         }
@@ -358,7 +358,7 @@ struct SunburstView: View {
                 id: entry.id,
                 kind: .entry(ruleID: ruleID, entryID: entry.id),
                 start: angle, end: angle + sweep,
-                band: (0.22, 0.48 + relative * 0.36),
+                band: (0.26, 0.44 + relative * 0.44),
                 hue: positionHue(angle, angle + sweep),
                 depth: 1,
                 title: entry.displayName,
@@ -373,7 +373,7 @@ struct SunburstView: View {
                 id: "other",
                 kind: .other,
                 start: angle, end: angle + sweep,
-                band: (0.22, 0.48),
+                band: (0.26, 0.44),
                 hue: nil,
                 depth: 1,
                 title: "其他 \(res.entries.count - maxSegments) 项",
@@ -387,9 +387,9 @@ struct SunburstView: View {
     /// 中心返回区半径(随聚焦层级放大)。
     private var centerHitRadius: Double {
         switch model.route {
-        case .overview: 0.15
-        case .category: 0.16
-        case .rule: 0.20
+        case .overview: 0.16
+        case .category: 0.18
+        case .rule: 0.22
         }
     }
 
@@ -443,11 +443,15 @@ struct SunburstView: View {
     private var centerLabel: some View {
         VStack(spacing: 3) {
             if model.isBusy {
-                ProgressView().controlSize(.small)
-                Text("扫描中 \(model.scanProgressText)")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .monospacedDigit()
+                // 扫描过程中数字随结果不断滚动上涨,进度放数字下方
+                bigNumber(model.totalBytes, gradient: false)
+                HStack(spacing: 6) {
+                    ProgressView().controlSize(.small)
+                    Text("扫描中 \(model.scanProgressText)")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .monospacedDigit()
+                }
             } else {
                 switch model.route {
                 case .overview:

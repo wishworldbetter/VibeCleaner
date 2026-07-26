@@ -30,6 +30,12 @@ final class CleanerCoreTests: XCTestCase {
         XCTAssertEqual(ids.count, Set(ids).count)
     }
 
+    func testAllIncludesEveryCategory() {
+        // 防回归:all 必须拼上每个分类的规则数组(曾漏接 system)
+        let categories = Set(BuiltinRules.all.map(\.category))
+        XCTAssertEqual(categories, Set(CleanRule.Category.allCases))
+    }
+
     func testRulePathsUseKnownPrefixes() {
         for rule in BuiltinRules.all {
             for path in rule.paths {

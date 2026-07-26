@@ -61,7 +61,10 @@ extension ScanEntry {
     /// - 模拟器设备目录(含 device.plist)→ "iPhone 16 Pro · iOS 26.0"
     /// - DerivedData 式哈希后缀目录 → 去掉后缀("Seedex-crbmrq…" → "Seedex")
     var displayName: String {
-        if let simulatorName = Self.simulatorDeviceName(for: url) {
+        // 只对模拟器相关路径尝试读 device.plist,避免几百个普通条目每次渲染都做文件 IO
+        if url.path.contains("/CoreSimulator/") || url.path.contains("/XCTestDevices/")
+            || url.path.contains("/Previews/"),
+           let simulatorName = Self.simulatorDeviceName(for: url) {
             return simulatorName
         }
         // Ollama manifest 路径 …/manifests/<registry>/<ns>/<模型>/<tag> → "模型:tag"
