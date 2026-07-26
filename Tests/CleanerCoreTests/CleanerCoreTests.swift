@@ -54,6 +54,16 @@ final class CleanerCoreTests: XCTestCase {
         XCTAssertTrue(cache.hasSuffix("/C/*"), cache)
     }
 
+    // MARK: - CodexWorktreeLister
+
+    func testWorktreeGitFileParsing() {
+        let parent = CodexWorktreeLister.parentRepo(
+            fromGitFile: "gitdir: /Users/x/repo/seedex/.git/worktrees/seedex2\n")
+        XCTAssertEqual(parent?.path, "/Users/x/repo/seedex")
+        XCTAssertNil(CodexWorktreeLister.parentRepo(fromGitFile: "ref: refs/heads/main"))
+        XCTAssertNil(CodexWorktreeLister.parentRepo(fromGitFile: "gitdir: /no/worktree/marker"))
+    }
+
     // MARK: - CommandRunner
 
     func testCommandRunnerSurvivesStderrFlood() {

@@ -184,6 +184,39 @@ final class AppModel {
         }
     }
 
+    /// Codex worktree 清单(含本地 git 状态判据)。
+    var worktrees: [WorktreeInfo]?
+    var isLoadingWorktrees = false
+    var removingWorktreeID: String?
+
+    func loadWorktrees(force: Bool = false) {
+        guard force || worktrees == nil, !isLoadingWorktrees else { return }
+        isLoadingWorktrees = true
+        Task {
+            worktrees = await Task.detached(priority: .userInitiated) {
+                CodexWorktreeLister.list()
+            }.value
+            isLoadingWorktrees = false
+        }
+    }
+
+    /// git worktree remove 删除;有风险的由 UI 确认后强制。
+    func removeWorktree(_ info: WorktreeInfo) {
+        guard removingWorktreeID == nil else { return }
+        removingWorktreeID = info.id
+        Task {
+            let succeeded = await Task.detached(priority: .userInitiated) {
+                CodexWorktreeLister.remove(info, force: info.isRisky)
+            }.value
+            lastSummary = succeeded
+                ? "已删除 worktree \(info.repoName),释放 \(Formatting.bytes(info.size))"
+                : "删除 \(info.repoName) 失败(git worktree remove 报错)"
+            removingWorktreeID = nil
+            loadWorktrees(force: true)
+            rescanRules(["tool.codex-worktrees"])
+        }
+    }
+
     var isStartingOrbStack = false
     /// 正在执行推荐维护命令的规则 id。
     var runningCommandRuleID: String?

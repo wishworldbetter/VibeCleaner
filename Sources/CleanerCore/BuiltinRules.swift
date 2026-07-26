@@ -224,6 +224,13 @@ public enum BuiltinRules {
             safety: .reportOnly,
             note: "Docker/Linux 虚拟机磁盘镜像,请用 `docker system prune` 或在 OrbStack 里删镜像/容器来瘦身"),
         CleanRule(
+            id: "tool.codex-worktrees",
+            name: "Codex Worktrees",
+            category: .tool,
+            paths: ["~/.codex/worktrees/*/*"],
+            safety: .reportOnly,
+            note: "Codex 并行任务派生的 git worktree;逐个显示未提交/未推送状态,删除走 git worktree remove"),
+        CleanRule(
             id: "tool.ollama",
             name: "Ollama 模型",
             category: .tool,

@@ -320,6 +320,7 @@ private struct RuleDetailPanel: View {
     @State private var confirmVolumePrune = false
     @State private var pendingDelete: DockerItem?
     @State private var pendingModelDelete: ScanEntry?
+    @State private var pendingWorktreeDelete: WorktreeInfo?
     @State private var imagesExpanded = true
     @State private var containersExpanded = false
     @State private var volumesExpanded = true
@@ -350,6 +351,7 @@ private struct RuleDetailPanel: View {
                     orbStackOffBanner
                 } else if rule.safety == .reportOnly && !hasDockerBreakdown
                             && rule.id != "tool.ollama"
+                            && rule.id != "tool.codex-worktrees"
                             && MaintenanceCommands.command(for: rule.id) == nil {
                     reportOnlyBox
                 }
@@ -358,7 +360,9 @@ private struct RuleDetailPanel: View {
                     maintenanceCard(command)
                 }
 
-                if hasDockerBreakdown {
+                if rule.id == "tool.codex-worktrees" {
+                    worktreeSection
+                } else if hasDockerBreakdown {
                     dockerActionsCard
 
                     if let inventory = model.dockerInventory {
@@ -393,6 +397,9 @@ private struct RuleDetailPanel: View {
         .task(id: rule.id) {
             if hasDockerBreakdown {
                 model.loadDockerInventory()
+            }
+            if rule.id == "tool.codex-worktrees" {
+                model.loadWorktrees()
             }
         }
         .confirmationDialog(
@@ -628,6 +635,138 @@ private struct RuleDetailPanel: View {
                 }
             }
             .padding(.top, 4)
+    }
+
+    /// Codex worktree 清单:未提交/未推送状态来自 worktree 本地 git,删除走 git worktree remove。
+    @ViewBuilder
+    private var worktreeSection: some View {
+        if model.isLoadingWorktrees && model.worktrees == nil {
+            HStack(spacing: 8) {
+                ProgressView().controlSize(.small)
+                Text("正在检查各 worktree 的 git 状态…")
+                    .foregroundStyle(.secondary)
+            }
+            .padding(.top, 8)
+        } else if let list = model.worktrees {
+            if list.isEmpty {
+                ContentUnavailableView(
+                    "没有 worktree", systemImage: "sparkles",
+                    description: Text("~/.codex/worktrees 是空的"))
+                    .padding(.top, 40)
+            } else {
+                VStack(spacing: 0) {
+                    ForEach(list) { info in
+                        worktreeRow(info)
+                        if info.id != list.last?.id {
+                            Divider().padding(.leading, 14)
+                        }
+                    }
+                }
+                .background(Theme.card)
+                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .stroke(Theme.cardStroke))
+                .confirmationDialog(
+                    "删除 worktree \(pendingWorktreeDelete?.repoName ?? "")?",
+                    isPresented: Binding(
+                        get: { pendingWorktreeDelete != nil },
+                        set: { if !$0 { pendingWorktreeDelete = nil } }
+                    )
+                ) {
+                    Button(pendingWorktreeDelete?.isRisky == true ? "强制删除(丢弃未保存工作)" : "删除",
+                           role: .destructive) {
+                        if let info = pendingWorktreeDelete {
+                            model.removeWorktree(info)
+                        }
+                        pendingWorktreeDelete = nil
+                    }
+                    Button("取消", role: .cancel) { pendingWorktreeDelete = nil }
+                } message: {
+                    if let info = pendingWorktreeDelete, info.isRisky {
+                        Text("该 worktree 有 \(info.dirtyFiles) 个未提交改动"
+                            + ((info.unpushedCommits ?? 0) > 0 ? "、\(info.unpushedCommits!) 个未推送提交" : "")
+                            + (info.unpushedCommits == nil ? "、且无上游分支" : "")
+                            + ",将以 --force 删除,这些工作会永久丢失。")
+                    } else {
+                        Text("干净 worktree:提交都在主仓/远端,git worktree remove 可安全删除。")
+                    }
+                }
+            }
+        }
+    }
+
+    private func worktreeRow(_ info: WorktreeInfo) -> some View {
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 6) {
+                    Text(info.repoName).fontWeight(.medium)
+                    if let branch = info.branch {
+                        Text(branch)
+                            .font(.caption2)
+                            .padding(.horizontal, 5).padding(.vertical, 1.5)
+                            .background(Color.white.opacity(0.08), in: Capsule())
+                            .foregroundStyle(.secondary)
+                    }
+                    if info.dirtyFiles > 0 {
+                        worktreeBadge("\(info.dirtyFiles) 未提交", .orange)
+                    }
+                    if let unpushed = info.unpushedCommits, unpushed > 0 {
+                        worktreeBadge("\(unpushed) 未推送", .orange)
+                    }
+                    if info.unpushedCommits == nil {
+                        worktreeBadge("无上游", .gray)
+                    }
+                    if !info.isRisky {
+                        worktreeBadge("干净", .green)
+                    }
+                }
+                Text("主仓 " + abbreviatePath(info.parentRepo.path))
+                    .font(.caption)
+                    .foregroundStyle(.tertiary)
+                    .lineLimit(1)
+                    .help(info.path.path)
+            }
+
+            Spacer(minLength: 12)
+
+            Text(Formatting.bytes(info.size))
+                .monospacedDigit()
+                .foregroundStyle(.secondary)
+
+            if model.removingWorktreeID == info.id {
+                ProgressView().controlSize(.small)
+            } else {
+                Button {
+                    pendingWorktreeDelete = info
+                } label: {
+                    Image(systemName: "trash")
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.borderless)
+                .disabled(model.removingWorktreeID != nil)
+                .help("git worktree remove")
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 9)
+        .contextMenu {
+            Button("在 Finder 中显示") {
+                NSWorkspace.shared.activateFileViewerSelecting([info.path])
+            }
+        }
+    }
+
+    private func worktreeBadge(_ text: String, _ color: Color) -> some View {
+        Text(text)
+            .font(.caption2)
+            .padding(.horizontal, 5).padding(.vertical, 1.5)
+            .background(color.opacity(0.18), in: Capsule())
+            .foregroundStyle(color)
+    }
+
+    private func abbreviatePath(_ path: String) -> String {
+        path.replacingOccurrences(of: NSHomeDirectory(), with: "~")
     }
 
     /// 推荐维护命令卡片:显示命令原文,App 内一键执行。

@@ -153,6 +153,7 @@ struct RuleStyle {
         "tool.docker": RuleStyle(symbol: "externaldrive.fill", color: .blue),
         "tool.orbstack": RuleStyle(symbol: "externaldrive.fill", color: .purple),
         "tool.ollama": RuleStyle(symbol: "cpu.fill", color: .indigo),
+        "tool.codex-worktrees": RuleStyle(symbol: "arrow.triangle.branch", color: .teal),
         "sys.tmp-folders": RuleStyle(symbol: "internaldrive.fill", color: .pink),
         "sys.downloads-installers": RuleStyle(symbol: "arrow.down.circle.fill", color: .cyan),
     ]
