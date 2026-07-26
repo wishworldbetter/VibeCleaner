@@ -237,11 +237,11 @@ public enum BuiltinRules {
     public static let worktrees: [CleanRule] = [
         CleanRule(
             id: "tool.codex-worktrees",
-            name: "Codex Worktrees",
+            name: "Git Worktrees",
             category: .worktrees,
             paths: ["~/.codex/worktrees/*/*"],
             safety: .reportOnly,
-            note: "Codex 并行任务派生的 git worktree;逐个显示未提交/未推送状态,删除走 git worktree remove"),
+            note: "从 Codex 会话库定位主仓,全量发现其登记的派生 worktree(不限于 ~/.codex);删除走 git worktree remove"),
     ]
 
     // MARK: - 系统与下载

@@ -166,6 +166,7 @@ final class AppModel {
             pruneSelection()
             isBusy = false
             refineOrbStackIfNeeded()
+            loadWorktrees(force: true)
         }
     }
 
@@ -193,10 +194,17 @@ final class AppModel {
         guard force || worktrees == nil, !isLoadingWorktrees else { return }
         isLoadingWorktrees = true
         Task {
-            worktrees = await Task.detached(priority: .userInitiated) {
-                CodexWorktreeLister.list()
+            let discovered = await Task.detached(priority: .utility) {
+                WorktreeDiscovery.discoverAll()
             }.value
+            worktrees = discovered
             isLoadingWorktrees = false
+            // 全量发现结果回填规则条目,星图/总量覆盖 ~/.codex 之外的 worktree
+            if let rule = BuiltinRules.all.first(where: { $0.id == "tool.codex-worktrees" }) {
+                apply(RuleScanResult(
+                    rule: rule,
+                    entries: discovered.map { ScanEntry(url: $0.path, size: $0.size) }))
+            }
         }
     }
 

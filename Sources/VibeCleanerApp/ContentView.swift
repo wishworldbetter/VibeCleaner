@@ -650,23 +650,22 @@ private struct RuleDetailPanel: View {
         } else if let list = model.worktrees {
             if list.isEmpty {
                 ContentUnavailableView(
-                    "没有 worktree", systemImage: "sparkles",
-                    description: Text("~/.codex/worktrees 是空的"))
+                    "没有派生 worktree", systemImage: "sparkles",
+                    description: Text("会话库里的主仓都没有登记 worktree"))
                     .padding(.top, 40)
             } else {
-                VStack(spacing: 0) {
-                    ForEach(list) { info in
-                        worktreeRow(info)
-                        if info.id != list.last?.id {
-                            Divider().padding(.leading, 14)
-                        }
+                // 树形:主仓为 base,其派生 worktree 缩进列出
+                let groups = Dictionary(grouping: list, by: { $0.parentRepo.path })
+                    .map { (repoPath: $0.key, items: $0.value) }
+                    .sorted { lhs, rhs in
+                        lhs.items.reduce(Int64(0)) { $0 + $1.size }
+                            > rhs.items.reduce(Int64(0)) { $0 + $1.size }
+                    }
+                VStack(alignment: .leading, spacing: 12) {
+                    ForEach(groups, id: \.repoPath) { group in
+                        worktreeRepoCard(repoPath: group.repoPath, items: group.items)
                     }
                 }
-                .background(Theme.card)
-                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .stroke(Theme.cardStroke))
                 .confirmationDialog(
                     "删除 worktree \(pendingWorktreeDelete?.repoName ?? "")?",
                     isPresented: Binding(
@@ -696,8 +695,55 @@ private struct RuleDetailPanel: View {
         }
     }
 
+    /// 主仓卡片:base 目录做头,派生 worktree 树形缩进列出。
+    private func worktreeRepoCard(repoPath: String, items: [WorktreeInfo]) -> some View {
+        let total = items.reduce(Int64(0)) { $0 + $1.size }
+        return VStack(spacing: 0) {
+            HStack(spacing: 8) {
+                Image(systemName: "folder.fill")
+                    .font(.system(size: 13))
+                    .foregroundStyle(.secondary)
+                Text(URL(fileURLWithPath: repoPath).lastPathComponent)
+                    .fontWeight(.semibold)
+                Text(abbreviatePath(repoPath))
+                    .font(.caption)
+                    .foregroundStyle(.tertiary)
+                    .lineLimit(1)
+                Spacer()
+                Text("\(items.count) 个 · \(Formatting.bytes(total))")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .monospacedDigit()
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            .contentShape(Rectangle())
+            .contextMenu {
+                Button("在 Finder 中显示主仓") {
+                    NSWorkspace.shared.activateFileViewerSelecting(
+                        [URL(fileURLWithPath: repoPath)])
+                }
+            }
+
+            ForEach(items.sorted { $0.size > $1.size }) { info in
+                Divider().padding(.leading, 36)
+                worktreeRow(info)
+            }
+        }
+        .background(Theme.card)
+        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .stroke(Theme.cardStroke))
+    }
+
     private func worktreeRow(_ info: WorktreeInfo) -> some View {
         HStack(spacing: 12) {
+            Image(systemName: "arrow.turn.down.right")
+                .font(.caption)
+                .foregroundStyle(.tertiary)
+                .padding(.leading, 12)
+
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
                     Text(info.repoName).fontWeight(.medium)
@@ -721,7 +767,7 @@ private struct RuleDetailPanel: View {
                         worktreeBadge("干净", .green)
                     }
                 }
-                Text("主仓 " + abbreviatePath(info.parentRepo.path))
+                Text(abbreviatePath(info.path.path))
                     .font(.caption)
                     .foregroundStyle(.tertiary)
                     .lineLimit(1)

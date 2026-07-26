@@ -54,6 +54,40 @@ final class CleanerCoreTests: XCTestCase {
         XCTAssertTrue(cache.hasSuffix("/C/*"), cache)
     }
 
+    // MARK: - WorktreeDiscovery
+
+    func testWorktreeListPorcelainParsing() {
+        let porcelain = """
+        worktree /Users/x/repo/seedex
+        HEAD abc123
+        branch refs/heads/main
+
+        worktree /Users/x/.codex/worktrees/4997/seedex
+        HEAD def456
+        branch refs/heads/fix
+
+        worktree /tmp/other-wt
+        HEAD 789
+        detached
+        """
+        let linked = WorktreeDiscovery.parseWorktreeList(porcelain)
+        // 第一块是主检出,应跳过
+        XCTAssertEqual(linked, ["/Users/x/.codex/worktrees/4997/seedex", "/tmp/other-wt"])
+    }
+
+    func testSeedFiltering() {
+        // 正例用 /Applications:真实存在、且不落在任何黑名单前缀下
+        let home = "/Users/fake"
+        let seeds = WorktreeDiscovery.filteredSeeds([
+            "/", home, "/private/tmp", "/tmp/x", "/var/folders/ab/cd",
+            home + "/.codex/worktrees/x", home + "/Documents/Codex/2026/x",
+            home + "/Library/Caches/x",
+            "/Applications", "/Applications",   // 重复应去重
+            "/nonexistent/path",
+        ], home: home)
+        XCTAssertEqual(seeds.map(\.path), ["/Applications"])
+    }
+
     // MARK: - CodexWorktreeLister
 
     func testWorktreeGitFileParsing() {
