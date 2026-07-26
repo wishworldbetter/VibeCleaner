@@ -233,14 +233,7 @@ private struct RuleCard: View {
             withAnimation(.snappy) { model.route = .rule(rule.id) }
         } label: {
             HStack(spacing: 12) {
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(style.color.gradient)
-                    .frame(width: 30, height: 30)
-                    .overlay {
-                        Image(systemName: style.symbol)
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(.white)
-                    }
+                RuleIconTile(rule: rule, size: 30)
 
                 VStack(alignment: .leading, spacing: 1) {
                     HStack(spacing: 6) {
@@ -437,14 +430,7 @@ private struct RuleDetailPanel: View {
 
     private var header: some View {
         HStack(alignment: .top, spacing: 14) {
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(style.color.gradient)
-                .frame(width: 46, height: 46)
-                .overlay {
-                    Image(systemName: style.symbol)
-                        .font(.system(size: 21, weight: .semibold))
-                        .foregroundStyle(.white)
-                }
+            RuleIconTile(rule: rule, size: 46)
                 .shadow(color: style.color.opacity(0.5), radius: 12)
 
             VStack(alignment: .leading, spacing: 3) {

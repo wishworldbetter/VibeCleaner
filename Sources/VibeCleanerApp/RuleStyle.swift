@@ -1,5 +1,59 @@
 import SwiftUI
+import AppKit
 import CleanerCore
+
+/// 品牌 logo(来自 Iconify 的 SVG Logos / Simple Icons,CC0),无则回退 SF Symbol。
+@MainActor
+enum BrandIcon {
+    private static var cache: [String: NSImage] = [:]
+
+    private static let assets: [String: String] = [
+        "pm.npm": "npm", "pm.yarn": "yarn", "pm.pnpm": "pnpm", "pm.bun": "bun",
+        "pm.pip": "pip", "pm.uv": "uv", "pm.cargo": "cargo", "pm.go-build": "go-build",
+        "pm.gradle": "gradle", "pm.maven": "maven", "pm.homebrew": "homebrew",
+        "pm.cocoapods": "cocoapods", "pm.swiftpm": "swiftpm",
+        "tool.docker": "docker", "tool.electron": "electron",
+        "tool.playwright": "playwright", "tool.puppeteer": "puppeteer",
+        "tool.ollama": "ollama",
+    ]
+
+    static func image(for rule: CleanRule) -> NSImage? {
+        guard let asset = assets[rule.id] else { return nil }
+        if let cached = cache[asset] { return cached }
+        guard let url = Bundle.module.url(forResource: asset, withExtension: "png"),
+              let image = NSImage(contentsOf: url) else { return nil }
+        cache[asset] = image
+        return image
+    }
+}
+
+/// 统一的工具图标块:有品牌 logo 用白底 logo,否则彩色渐变 + SF Symbol。
+struct RuleIconTile: View {
+    let rule: CleanRule
+    let size: CGFloat
+
+    var body: some View {
+        let style = RuleStyle.style(for: rule)
+        RoundedRectangle(cornerRadius: size * 0.26, style: .continuous)
+            .fill(BrandIcon.image(for: rule) != nil
+                ? AnyShapeStyle(Color.white.opacity(0.94))
+                : AnyShapeStyle(style.color.gradient))
+            .frame(width: size, height: size)
+            .overlay {
+                if let brand = BrandIcon.image(for: rule) {
+                    Image(nsImage: brand)
+                        .resizable()
+                        .interpolation(.high)
+                        .scaledToFit()
+                        .padding(size * 0.17)
+                } else {
+                    Image(systemName: style.symbol)
+                        .font(.system(size: size * 0.44, weight: .semibold))
+                        .foregroundStyle(.white)
+                }
+            }
+    }
+}
 
 extension ScanEntry {
     /// 人类可读的条目名:

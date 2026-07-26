@@ -12,7 +12,8 @@ let package = Package(
         .target(name: "CleanerCore"),
         .executableTarget(
             name: "VibeCleanerApp",
-            dependencies: ["CleanerCore"]
+            dependencies: ["CleanerCore"],
+            resources: [.process("Resources")]
         ),
         .testTarget(name: "CleanerCoreTests", dependencies: ["CleanerCore"]),
     ],
