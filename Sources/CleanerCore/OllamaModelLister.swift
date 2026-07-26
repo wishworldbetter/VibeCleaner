@@ -40,6 +40,22 @@ public enum OllamaModelLister {
     }
 }
 
+/// App 内执行 `xcrun simctl delete <UDID>` 删除单台模拟器(官方方式,安全)。
+public enum SimulatorDeviceRemover {
+    /// 设备目录名即 UDID;非 UUID 形状返回 nil。
+    public static func udid(for url: URL) -> String? {
+        let name = url.lastPathComponent
+        return UUID(uuidString: name) != nil ? name : nil
+    }
+
+    public static func remove(udid: String) -> Bool {
+        CommandRunner.run(
+            binary: "/usr/bin/xcrun",
+            arguments: ["simctl", "delete", udid],
+            timeout: 120) != nil
+    }
+}
+
 /// App 内执行 `ollama rm <model>` 删除单个模型。
 public enum OllamaModelRemover {
     /// 从 manifest 路径推出模型名:…/manifests/<registry>/<ns>/<模型>/<tag> → "模型:tag"。

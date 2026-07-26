@@ -145,6 +145,13 @@ final class CleanerCoreTests: XCTestCase {
         XCTAssertNil(OllamaModelRemover.modelName(for: URL(fileURLWithPath: "/tmp/whatever")))
     }
 
+    func testSimulatorUDIDParsing() {
+        let device = URL(fileURLWithPath:
+            "/Users/x/Library/Developer/CoreSimulator/Devices/C27AEB7F-7C12-4340-A220-B360731884CD")
+        XCTAssertEqual(SimulatorDeviceRemover.udid(for: device), "C27AEB7F-7C12-4340-A220-B360731884CD")
+        XCTAssertNil(SimulatorDeviceRemover.udid(for: URL(fileURLWithPath: "/tmp/not-a-udid")))
+    }
+
     func testOllamaMissingManifestsReturnsNil() {
         XCTAssertNil(OllamaModelLister.entries(modelsDir: tempDir.appendingPathComponent("nope")))
     }

@@ -74,7 +74,7 @@ public enum BuiltinRules {
             category: .xcode,
             paths: ["~/Library/Developer/CoreSimulator/Devices/????????-????-????-????-????????????"],
             safety: .reportOnly,
-            note: "直接删会损坏模拟器,请用 `xcrun simctl delete unavailable` 清理失效设备"),
+            note: "按设备列出,行尾垃圾桶单台删除(simctl delete);下方命令一键清理全部失效设备"),
     ]
 
     // MARK: - 包管理器缓存

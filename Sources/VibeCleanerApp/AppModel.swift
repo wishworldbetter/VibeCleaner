@@ -264,6 +264,21 @@ final class AppModel {
         }
     }
 
+    /// 删除单台模拟器(xcrun simctl delete),完成后定向重扫。
+    func deleteSimulator(_ entry: ScanEntry) {
+        guard let udid = SimulatorDeviceRemover.udid(for: entry.url) else { return }
+        let name = entry.displayName
+        Task {
+            let succeeded = await Task.detached(priority: .userInitiated) {
+                SimulatorDeviceRemover.remove(udid: udid)
+            }.value
+            lastSummary = succeeded
+                ? "已删除模拟器 \(name),释放 \(Formatting.bytes(entry.size))"
+                : "删除 \(name) 失败(可能正在运行,请先关闭模拟器)"
+            rescanRules(["xcode.simulator-devices"])
+        }
+    }
+
     /// 删除单个 Ollama 模型(ollama rm),完成后重扫。
     func deleteOllamaModel(_ entry: ScanEntry) {
         guard let name = OllamaModelRemover.modelName(for: entry.url) else { return }

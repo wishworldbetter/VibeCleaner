@@ -740,7 +740,7 @@ private struct RuleDetailPanel: View {
                     result: result,
                     model: model,
                     maxSize: result.entries.first?.size ?? 0,
-                    onDelete: rule.id == "tool.ollama" ? { pendingModelDelete = entry } : nil
+                    onDelete: entryDeleteSupported ? { pendingModelDelete = entry } : nil
                 )
                 if entry.id != result.entries.last?.id {
                     Divider().padding(.leading, 44)
@@ -753,7 +753,7 @@ private struct RuleDetailPanel: View {
             RoundedRectangle(cornerRadius: 12, style: .continuous)
                 .stroke(Theme.cardStroke))
         .confirmationDialog(
-            "删除模型 \(pendingModelDelete.flatMap { OllamaModelRemover.modelName(for: $0.url) } ?? "")?",
+            "删除 \(pendingModelDelete?.displayName ?? "")?",
             isPresented: Binding(
                 get: { pendingModelDelete != nil },
                 set: { if !$0 { pendingModelDelete = nil } }
@@ -761,14 +761,25 @@ private struct RuleDetailPanel: View {
         ) {
             Button("删除", role: .destructive) {
                 if let entry = pendingModelDelete {
-                    model.deleteOllamaModel(entry)
+                    if rule.id == "tool.ollama" {
+                        model.deleteOllamaModel(entry)
+                    } else if rule.id == "xcode.simulator-devices" {
+                        model.deleteSimulator(entry)
+                    }
                 }
                 pendingModelDelete = nil
             }
             Button("取消", role: .cancel) { pendingModelDelete = nil }
         } message: {
-            Text("将执行 ollama rm,需要时须重新下载模型。")
+            Text(rule.id == "tool.ollama"
+                ? "将执行 ollama rm,需要时须重新下载模型。"
+                : "将执行 xcrun simctl delete,删除该模拟器及其全部数据(App、设置、照片等)。")
         }
+    }
+
+    /// 支持逐条删除的规则(有官方单条删除命令)。
+    private var entryDeleteSupported: Bool {
+        rule.id == "tool.ollama" || rule.id == "xcode.simulator-devices"
     }
 }
 
