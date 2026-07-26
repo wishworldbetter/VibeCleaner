@@ -44,14 +44,14 @@ struct RuleIconTile: View {
                 .scaledToFit()
                 .frame(width: size, height: size)
         } else {
-            // 系统类图标:统一白底圆角块 + 系统蓝字形(macOS 系统设置风格)
+            // 系统类图标:统一系统蓝圆角块 + 白字形(macOS 系统设置的标准样式)
             RoundedRectangle(cornerRadius: size * 0.26, style: .continuous)
-                .fill(Color.white.opacity(0.93))
+                .fill(Color(nsColor: .systemBlue).gradient)
                 .frame(width: size, height: size)
                 .overlay {
                     Image(systemName: style.symbol)
                         .font(.system(size: size * 0.5, weight: .semibold))
-                        .foregroundStyle(Color(nsColor: .systemBlue))
+                        .foregroundStyle(.white)
                 }
         }
     }
