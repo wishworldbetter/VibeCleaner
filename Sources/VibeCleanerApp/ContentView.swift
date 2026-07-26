@@ -229,11 +229,8 @@ private struct RuleCard: View {
 
     var body: some View {
         Button {
-            guard selectable else {
-                withAnimation(.snappy) { model.route = .rule(rule.id) }
-                return
-            }
-            model.toggleRule(result)
+            // 点卡片 = 进入详情;勾选走右侧圆圈
+            withAnimation(.snappy) { model.route = .rule(rule.id) }
         } label: {
             HStack(spacing: 12) {
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
@@ -267,17 +264,18 @@ private struct RuleCard: View {
                     .monospacedDigit()
                     .foregroundStyle(result.totalSize > 0 ? .primary : .tertiary)
 
-                checkbox
-
                 Button {
-                    withAnimation(.snappy) { model.route = .rule(rule.id) }
+                    model.toggleRule(result)
                 } label: {
-                    Image(systemName: "chevron.right")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.secondary)
+                    checkbox
                 }
                 .buttonStyle(.borderless)
-                .help("查看详情")
+                .disabled(!selectable)
+                .help(selectable ? "勾选/取消整组" : "")
+
+                Image(systemName: "chevron.right")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.tertiary)
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 10)
