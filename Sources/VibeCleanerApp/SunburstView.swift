@@ -181,11 +181,46 @@ struct SunburstView: View {
     @State private var morphFrom: [Segment] = []
     @State private var morphProgress: Double = 1.0
 
-    /// 色相 = 圆周位置(顶部起 0.83 圈色轮,避免首尾都是红)。
-    private func positionHue(_ start: Double, _ end: Double) -> Double {
+    /// 位置 → 色相的分段曲线(DaisyDisk 排布):顶部从春绿起,
+    /// 顺时针 黄 → 橙 → 红 → 粉 → 紫 → 蓝,发灰的青色只在收尾快速掠过。
+    /// 数值递减穿过 0 表示沿色轮反向走,取模回 [0,1)。
+    private static let hueStops: [(u: Double, hue: Double)] = [
+        (0.00, 0.35), (0.25, 0.20), (0.38, 0.12), (0.50, 0.02),
+        (0.62, -0.08), (0.75, -0.20), (0.88, -0.32), (1.00, -0.42),
+    ]
+
+    private func positionHue(_ start: Double, _ end: Double, offset: Double = 0) -> Double {
         let mid = (start + end) / 2
-        let normalized = (mid + Double.pi / 2) / (2 * Double.pi)
-        return (normalized * 0.83).truncatingRemainder(dividingBy: 1)
+        var u = (mid + Double.pi / 2) / (2 * Double.pi) - offset
+        u = (u.truncatingRemainder(dividingBy: 1) + 1).truncatingRemainder(dividingBy: 1)
+        let stops = Self.hueStops
+        var hue = stops[stops.count - 1].hue
+        for i in 1..<stops.count where u <= stops[i].u {
+            let (u0, h0) = stops[i - 1]
+            let (u1, h1) = stops[i]
+            hue = h0 + (h1 - h0) * ((u - u0) / (u1 - u0))
+            break
+        }
+        return (hue.truncatingRemainder(dividingBy: 1) + 1)
+            .truncatingRemainder(dividingBy: 1)
+    }
+
+    /// 最大工具的圆周位置,用作色轮偏移:主导项固定落在起点的春绿上。
+    private func dominantHueOffset(groups: [VisibleGroup], total: Int64) -> Double {
+        var angle = -Double.pi / 2
+        var best: (bytes: Int64, u: Double) = (0, 0)
+        for group in groups {
+            let categorySweep = Double(group.total) / Double(total) * 2 * .pi
+            var ruleAngle = angle
+            for res in group.results {
+                let sweep = Double(res.totalSize) / Double(total) * 2 * .pi
+                let u = ((ruleAngle + sweep / 2) + Double.pi / 2) / (2 * Double.pi)
+                if res.totalSize > best.bytes { best = (res.totalSize, u) }
+                ruleAngle += sweep
+            }
+            angle += categorySweep
+        }
+        return best.u
     }
 
     // MARK: 分段构建
@@ -209,6 +244,7 @@ struct SunburstView: View {
         let catBand = (0.17, 0.31)
         let ruleBand = (0.31, 0.45)
         let minRuleSweep = 0.025   // 小于 ~1.4° 的工具并入「较小项目」
+        let hueOffset = dominantHueOffset(groups: groups, total: total)
 
         var result: [Segment] = []
         var angle = -Double.pi / 2
@@ -220,7 +256,7 @@ struct SunburstView: View {
                 kind: .category(group.category),
                 start: angle, end: angle + categorySweep,
                 band: catBand,
-                hue: positionHue(angle, angle + categorySweep),
+                hue: positionHue(angle, angle + categorySweep, offset: hueOffset),
                 depth: 0,
                 title: group.category.displayName,
                 bytes: group.total,
@@ -237,7 +273,7 @@ struct SunburstView: View {
             var ruleAngle = angle
             for res in bigRules {
                 let sweep = Double(res.totalSize) / Double(total) * 2 * .pi
-                let hue = positionHue(ruleAngle, ruleAngle + sweep)
+                let hue = positionHue(ruleAngle, ruleAngle + sweep, offset: hueOffset)
                 result.append(Segment(
                     id: res.rule.id,
                     kind: .rule(res.rule.id),
@@ -252,7 +288,7 @@ struct SunburstView: View {
                 result.append(contentsOf: entryDecorations(
                     for: res, span: (ruleAngle, ruleAngle + sweep),
                     inner: 0.45, baseOuter: 0.59, maxOuter: 0.92,
-                    hue: hue, maxCount: 12))
+                    hueOffset: hueOffset, maxCount: 12))
                 ruleAngle += sweep
             }
 
@@ -275,18 +311,29 @@ struct SunburstView: View {
         return result
     }
 
-    /// 分类聚焦:两层。工具 (0.24-0.62) / 条目簇 (0.62-0.94)。
+    /// 分类聚焦:两层等厚。工具 (0.20-0.36) / 条目簇尖刺 (0.36 起)。
     private func categorySegments(_ category: CleanRule.Category) -> [Segment] {
         guard let group = model.visibleGroups.first(where: { $0.category == category }),
               group.total > 0 else { return [] }
 
-        let ruleBand = (0.18, 0.50)
+        let ruleBand = (0.20, 0.36)
+
+        // 组内最大工具为色轮锚点(主导项=春绿)
+        var probe = -Double.pi / 2
+        var best: (bytes: Int64, u: Double) = (0, 0)
+        for res in group.results {
+            let sweep = Double(res.totalSize) / Double(group.total) * 2 * .pi
+            let u = ((probe + sweep / 2) + Double.pi / 2) / (2 * Double.pi)
+            if res.totalSize > best.bytes { best = (res.totalSize, u) }
+            probe += sweep
+        }
+        let hueOffset = best.u
 
         var result: [Segment] = []
         var angle = -Double.pi / 2
         for res in group.results {
             let sweep = Double(res.totalSize) / Double(group.total) * 2 * .pi
-            let hue = positionHue(angle, angle + sweep)
+            let hue = positionHue(angle, angle + sweep, offset: hueOffset)
             result.append(Segment(
                 id: res.rule.id,
                 kind: .rule(res.rule.id),
@@ -301,7 +348,7 @@ struct SunburstView: View {
             result.append(contentsOf: entryDecorations(
                 for: res, span: (angle, angle + sweep),
                 inner: 0.36, baseOuter: 0.50, maxOuter: 0.90,
-                hue: hue, maxCount: 16))
+                hueOffset: hueOffset, maxCount: 16))
             angle += sweep
         }
         return result
@@ -311,7 +358,7 @@ struct SunburstView: View {
     private func entryDecorations(
         for res: RuleScanResult, span: (Double, Double),
         inner: Double, baseOuter: Double, maxOuter: Double,
-        hue: Double, maxCount: Int
+        hueOffset: Double, maxCount: Int
     ) -> [Segment] {
         let sweepTotal = span.1 - span.0
         guard res.entries.count > 1, sweepTotal > 0.05, res.totalSize > 0,
@@ -328,7 +375,7 @@ struct SunburstView: View {
                 kind: .rule(res.rule.id),
                 start: angle, end: angle + sweep,
                 band: (inner, baseOuter + relative * (maxOuter - baseOuter)),
-                hue: positionHue(angle, angle + sweep),
+                hue: positionHue(angle, angle + sweep, offset: hueOffset),
                 depth: 2,
                 title: entry.displayName,
                 bytes: entry.size,
@@ -349,6 +396,7 @@ struct SunburstView: View {
         let restBytes = res.entries.dropFirst(maxSegments).reduce(Int64(0)) { $0 + $1.size }
 
         let largest = shown.first?.size ?? 1
+        let hueOffset = (Double(largest) / Double(res.totalSize) * 2 * .pi / 2) / (2 * Double.pi)
         var result: [Segment] = []
         var angle = -Double.pi / 2
         for entry in shown {
@@ -359,7 +407,7 @@ struct SunburstView: View {
                 kind: .entry(ruleID: ruleID, entryID: entry.id),
                 start: angle, end: angle + sweep,
                 band: (0.26, 0.44 + relative * 0.44),
-                hue: positionHue(angle, angle + sweep),
+                hue: positionHue(angle, angle + sweep, offset: hueOffset),
                 depth: 1,
                 title: entry.displayName,
                 bytes: entry.size,

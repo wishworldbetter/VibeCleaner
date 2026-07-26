@@ -718,9 +718,10 @@ private struct RuleDetailPanel: View {
         return parts.count >= 2 ? String(parts[1]) : nil
     }
 
-    /// 条目过多时只展示大头(≥100 MB),避免几百行小缓存目录拖垮渲染。
+    /// 仅系统临时文件(几百个匿名小缓存目录)只展示大头(≥100 MB);
+    /// 其他规则(如下载安装包)条目各有意义,全部列出。
     private var displayedEntries: [ScanEntry] {
-        guard result.entries.count > 60 else { return result.entries }
+        guard rule.id == "sys.tmp-folders", result.entries.count > 60 else { return result.entries }
         return result.entries.filter { $0.size >= 100 * 1024 * 1024 }
     }
 
