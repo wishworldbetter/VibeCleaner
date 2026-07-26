@@ -44,11 +44,15 @@ struct RuleIconTile: View {
                 .scaledToFit()
                 .frame(width: size, height: size)
         } else {
-            // 无品牌 logo 的用裸单色 SF Symbol,与裸 logo 保持一致的安静感
-            Image(systemName: style.symbol)
-                .font(.system(size: size * 0.58, weight: .medium))
-                .foregroundStyle(.white.opacity(0.82))
+            // 系统类图标:统一白底圆角块 + 系统蓝字形(macOS 系统设置风格)
+            RoundedRectangle(cornerRadius: size * 0.26, style: .continuous)
+                .fill(Color.white.opacity(0.93))
                 .frame(width: size, height: size)
+                .overlay {
+                    Image(systemName: style.symbol)
+                        .font(.system(size: size * 0.5, weight: .semibold))
+                        .foregroundStyle(Color(nsColor: .systemBlue))
+                }
         }
     }
 }
