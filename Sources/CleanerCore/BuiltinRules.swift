@@ -128,7 +128,8 @@ public enum BuiltinRules {
             category: .packageManager,
             paths: ["~/Library/pnpm/store/*", "~/.pnpm-store/*"],
             safety: .caution,
-            note: "按版本目录列出:旧版本(如 v3/v10)可整删;现用版本建议 pnpm store prune"),
+            note: "只统计删除后真正释放的独占部分(与项目硬链接共享的不计);现用版本建议 pnpm store prune",
+            exclusiveSizeOnly: true),
         CleanRule(
             id: "pm.bun",
             name: "Bun",
@@ -229,5 +230,27 @@ public enum BuiltinRules {
             paths: ["~/.ollama/models"],
             safety: .reportOnly,
             note: "本地大模型权重,按模型列出,点行尾垃圾桶单个删除(ollama rm)"),
+    ]
+
+    // MARK: - 系统与下载
+
+    public static let system: [CleanRule] = [
+        CleanRule(
+            id: "sys.tmp-folders",
+            name: "系统临时文件",
+            category: .system,
+            paths: ["$TMPDIR/*", "$DARWIN_CACHE/*"],
+            safety: .caution,
+            note: "/private/var/folders 下当前用户的临时与缓存目录;运行中的 App 可能占用(失败会提示),重启后系统也会自行清理"),
+        CleanRule(
+            id: "sys.downloads-installers",
+            name: "下载目录安装包",
+            category: .system,
+            paths: [
+                "~/Downloads/*.dmg", "~/Downloads/*.pkg",
+                "~/Downloads/*.xip", "~/Downloads/*.iso",
+            ],
+            safety: .caution,
+            note: "Downloads 里的 dmg/pkg/xip/iso 安装镜像,装完通常不再需要;建议用「移到废纸篓」"),
     ]
 }

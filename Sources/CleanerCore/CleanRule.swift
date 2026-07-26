@@ -6,6 +6,7 @@ public struct CleanRule: Identifiable, Hashable, Sendable, Codable {
         case xcode
         case packageManager = "pm"
         case tool
+        case system = "sys"
     }
 
     /// 稳定 id,如 "xcode.derived-data"。
@@ -17,15 +18,20 @@ public struct CleanRule: Identifiable, Hashable, Sendable, Codable {
     public let paths: [String]
     public let safety: SafetyLevel
     public let note: String
+    /// 只统计独占文件(硬链接数 > 1 的不计)。适用于 pnpm store 这类
+    /// 与项目硬链接共享 inode 的目录:删除时只有独占部分真正释放磁盘。
+    public let exclusiveSizeOnly: Bool
 
     public init(id: String, name: String, category: Category,
-                paths: [String], safety: SafetyLevel, note: String) {
+                paths: [String], safety: SafetyLevel, note: String,
+                exclusiveSizeOnly: Bool = false) {
         self.id = id
         self.name = name
         self.category = category
         self.paths = paths
         self.safety = safety
         self.note = note
+        self.exclusiveSizeOnly = exclusiveSizeOnly
     }
 }
 
@@ -44,6 +50,7 @@ public extension CleanRule.Category {
         case .xcode: "Xcode 与模拟器"
         case .packageManager: "包管理器缓存"
         case .tool: "容器与工具"
+        case .system: "系统与下载"
         }
     }
 }

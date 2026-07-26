@@ -39,7 +39,7 @@ public enum CacheScanner {
                             }
                             let urls = rule.paths.flatMap { PathExpander.expand($0) }
                             let entries = urls
-                                .map { ScanEntry(url: $0, size: DirectorySizer.size(of: $0)) }
+                                .map { ScanEntry(url: $0, size: DirectorySizer.size(of: $0, exclusiveOnly: rule.exclusiveSizeOnly)) }
                                 .sorted { $0.size > $1.size }
 
                             // OrbStack 的虚拟磁盘从外面看是一个大文件;daemon 在跑时

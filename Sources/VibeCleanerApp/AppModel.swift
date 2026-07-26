@@ -136,6 +136,12 @@ final class AppModel {
 
     // MARK: - 扫描与清理
 
+    /// 已选集合与现存条目取交集,避免堆积指向已消失路径的僵尸 id。
+    private func pruneSelection() {
+        let valid = Set(results.flatMap { $0.entries.map(\.id) })
+        selectedEntryIDs.formIntersection(valid)
+    }
+
     /// 扫描结果原位落位:已有该规则则替换,否则追加(避免整屏清空闪烁)。
     private func apply(_ result: RuleScanResult) {
         withAnimation(.snappy) {
@@ -157,6 +163,7 @@ final class AppModel {
                 apply(result)
             }
             // 不做任何默认勾选:删什么由用户自己决定。
+            pruneSelection()
             isBusy = false
             refineOrbStackIfNeeded()
         }
@@ -170,6 +177,7 @@ final class AppModel {
             for await result in CacheScanner.scan(rules: rules) {
                 apply(result)
             }
+            pruneSelection()
             if ids.contains("tool.orbstack") {
                 refineOrbStackIfNeeded()
             }
@@ -260,7 +268,7 @@ final class AppModel {
                 ? "已删除 \(item.name),释放 \(Formatting.bytes(item.size))"
                 : "删除 \(item.name) 失败(可能正在使用)"
             loadDockerInventory(force: true)
-            scan()
+            rescanRules(["tool.orbstack", "tool.docker"])
         }
     }
 

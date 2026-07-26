@@ -8,7 +8,9 @@ enum CommandRunner {
         process.arguments = arguments
         let stdout = Pipe()
         process.standardOutput = stdout
-        process.standardError = Pipe()
+        // stderr 丢弃而非建管道:无人读的 Pipe 在子进程写满 64KB 缓冲后会死锁,
+        // 导致命令本已完成却卡到看门狗超时、被误判为失败
+        process.standardError = FileHandle.nullDevice
         do { try process.run() } catch { return nil }
 
         // 超时看门狗:terminate 会关闭管道,使 readToEnd 返回

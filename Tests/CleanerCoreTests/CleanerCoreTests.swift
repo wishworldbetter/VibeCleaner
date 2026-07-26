@@ -30,12 +30,48 @@ final class CleanerCoreTests: XCTestCase {
         XCTAssertEqual(ids.count, Set(ids).count)
     }
 
-    func testRulePathsStartWithTilde() {
+    func testRulePathsUseKnownPrefixes() {
         for rule in BuiltinRules.all {
             for path in rule.paths {
-                XCTAssertTrue(path.hasPrefix("~/"), "\(rule.id) 的路径应以 ~/ 开头: \(path)")
+                XCTAssertTrue(
+                    path.hasPrefix("~/") || path.hasPrefix("$TMPDIR") || path.hasPrefix("$DARWIN_CACHE"),
+                    "\(rule.id) 的路径前缀未知: \(path)")
             }
         }
+    }
+
+    func testTmpDirTokenResolution() {
+        let resolved = PathExpander.resolve("$TMPDIR/*")
+        XCTAssertTrue(resolved.contains("/T/"), resolved)
+        XCTAssertFalse(resolved.contains("$TMPDIR"))
+        let cache = PathExpander.resolve("$DARWIN_CACHE/*")
+        XCTAssertTrue(cache.hasSuffix("/C/*"), cache)
+    }
+
+    // MARK: - CommandRunner
+
+    func testCommandRunnerSurvivesStderrFlood() {
+        // 回归:stderr 无人读的 Pipe 会在 64KB 后死锁,命令被误判失败
+        let output = CommandRunner.run(
+            binary: "/bin/zsh",
+            arguments: ["-c", "head -c 200000 /dev/zero 1>&2; echo done"],
+            timeout: 5)
+        XCTAssertEqual(output?.trimmingCharacters(in: .whitespacesAndNewlines), "done")
+    }
+
+    // MARK: - 硬链接独占口径
+
+    func testExclusiveSizeSkipsHardlinkedFiles() throws {
+        let dir = tempDir.appendingPathComponent("store")
+        let original = try makeFile("store/a.bin", bytes: 100_000)
+        let link = dir.appendingPathComponent("b.bin")
+        try FileManager.default.linkItem(at: original, to: link)
+
+        let normal = DirectorySizer.size(of: dir)
+        let exclusive = DirectorySizer.size(of: dir, exclusiveOnly: true)
+
+        XCTAssertGreaterThanOrEqual(normal, 200_000)   // 两个链接各计一次
+        XCTAssertEqual(exclusive, 0)                    // nlink>1 全部不计
     }
 
     // MARK: - PathExpander

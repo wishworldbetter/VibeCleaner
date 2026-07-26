@@ -35,12 +35,13 @@ struct RuleIconTile: View {
     var body: some View {
         let style = RuleStyle.style(for: rule)
         if let brand = BrandIcon.image(for: rule) {
-            // 品牌 logo 裸放,不加底板(纯黑 logo 已换白色单色版)
+            // 品牌 logo 裸放,不加底板(深色 logo 已换白色单色版)。
+            // PNG 由 scripts/fetch-brand-icons.py 生成:内容已居中且留好边距,
+            // 这里不要再叠 padding,否则各 logo 视觉大小会被二次压缩。
             Image(nsImage: brand)
                 .resizable()
                 .interpolation(.high)
                 .scaledToFit()
-                .padding(size * 0.06)
                 .frame(width: size, height: size)
         } else {
             RoundedRectangle(cornerRadius: size * 0.26, style: .continuous)
@@ -114,6 +115,7 @@ struct RuleStyle {
         case .xcode: return RuleStyle(symbol: "hammer.fill", color: .blue)
         case .packageManager: return RuleStyle(symbol: "shippingbox.fill", color: .orange)
         case .tool: return RuleStyle(symbol: "wrench.and.screwdriver.fill", color: .purple)
+        case .system: return RuleStyle(symbol: "internaldrive.fill", color: .pink)
         }
     }
 
@@ -147,5 +149,7 @@ struct RuleStyle {
         "tool.docker": RuleStyle(symbol: "externaldrive.fill", color: .blue),
         "tool.orbstack": RuleStyle(symbol: "externaldrive.fill", color: .purple),
         "tool.ollama": RuleStyle(symbol: "cpu.fill", color: .indigo),
+        "sys.tmp-folders": RuleStyle(symbol: "internaldrive.fill", color: .pink),
+        "sys.downloads-installers": RuleStyle(symbol: "arrow.down.circle.fill", color: .cyan),
     ]
 }

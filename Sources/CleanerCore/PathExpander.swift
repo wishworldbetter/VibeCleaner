@@ -3,8 +3,21 @@ import Darwin
 
 /// 把带 `~` 和通配符的路径模式展开为实际存在的文件/目录列表。
 public enum PathExpander {
+    /// 解析 ~、$TMPDIR(当前用户 /var/folders/.../T)与
+    /// $DARWIN_CACHE(同级的 C 缓存目录)。
+    static func resolve(_ pattern: String) -> String {
+        var path = pattern
+        if path.hasPrefix("$TMPDIR") {
+            path = NSTemporaryDirectory() + String(path.dropFirst("$TMPDIR".count))
+        } else if path.hasPrefix("$DARWIN_CACHE") {
+            let base = (NSTemporaryDirectory() as NSString).deletingLastPathComponent
+            path = base + "/C" + String(path.dropFirst("$DARWIN_CACHE".count))
+        }
+        return (path as NSString).expandingTildeInPath
+    }
+
     public static func expand(_ pattern: String, fileManager: FileManager = .default) -> [URL] {
-        let full = (pattern as NSString).expandingTildeInPath
+        let full = resolve(pattern)
         let components = full.split(separator: "/").map(String.init)
         var current = [URL(fileURLWithPath: "/")]
 
