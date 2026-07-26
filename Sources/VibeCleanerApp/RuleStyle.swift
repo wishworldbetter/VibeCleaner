@@ -34,24 +34,24 @@ struct RuleIconTile: View {
 
     var body: some View {
         let style = RuleStyle.style(for: rule)
-        RoundedRectangle(cornerRadius: size * 0.26, style: .continuous)
-            .fill(BrandIcon.image(for: rule) != nil
-                ? AnyShapeStyle(Color.white.opacity(0.94))
-                : AnyShapeStyle(style.color.gradient))
-            .frame(width: size, height: size)
-            .overlay {
-                if let brand = BrandIcon.image(for: rule) {
-                    Image(nsImage: brand)
-                        .resizable()
-                        .interpolation(.high)
-                        .scaledToFit()
-                        .padding(size * 0.17)
-                } else {
+        if let brand = BrandIcon.image(for: rule) {
+            // 品牌 logo 裸放,不加底板(纯黑 logo 已换白色单色版)
+            Image(nsImage: brand)
+                .resizable()
+                .interpolation(.high)
+                .scaledToFit()
+                .padding(size * 0.06)
+                .frame(width: size, height: size)
+        } else {
+            RoundedRectangle(cornerRadius: size * 0.26, style: .continuous)
+                .fill(style.color.gradient)
+                .frame(width: size, height: size)
+                .overlay {
                     Image(systemName: style.symbol)
                         .font(.system(size: size * 0.44, weight: .semibold))
                         .foregroundStyle(.white)
                 }
-            }
+        }
     }
 }
 
