@@ -503,25 +503,24 @@ struct SunburstView: View {
                 switch model.route {
                 case .overview:
                     if model.selectedBytes > 0 {
-                        Text("已选待清理").font(.caption2).foregroundStyle(.secondary)
                         bigNumber(model.selectedBytes, gradient: true)
-                        Text("共 \(Formatting.bytes(model.totalBytes))")
-                            .font(.caption2).foregroundStyle(.tertiary).monospacedDigit()
+                        Text("已选待清理 · 共 \(Formatting.bytes(model.totalBytes))")
+                            .font(.caption2).foregroundStyle(.secondary).monospacedDigit()
                     } else {
                         bigNumber(model.totalBytes, gradient: false)
                         Text("点击扇区深入").font(.caption2).foregroundStyle(.tertiary)
                     }
                 case .category(let category):
-                    Text(category.displayName).font(.caption2).foregroundStyle(.secondary)
                     bigNumber(model.categoryBytes(category), gradient: false)
+                    Text(category.displayName).font(.caption2).foregroundStyle(.secondary)
                 case .rule(let id):
                     if let res = model.result(withID: id) {
+                        bigNumber(res.totalSize, gradient: model.selection(for: res) != .none)
                         Text(res.rule.name)
                             .font(.caption2)
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
-                            .frame(maxWidth: 110)
-                        bigNumber(res.totalSize, gradient: model.selection(for: res) != .none)
+                            .frame(maxWidth: 120)
                     }
                 }
             }

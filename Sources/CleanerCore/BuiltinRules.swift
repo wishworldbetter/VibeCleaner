@@ -17,7 +17,7 @@ public enum BuiltinRules {
             note: "各项目的中间编译产物与索引,重新编译即可再生"),
         CleanRule(
             id: "xcode.device-support",
-            name: "真机调试符号 (DeviceSupport)",
+            name: "设备支持文件 (DeviceSupport)",
             category: .xcode,
             paths: [
                 "~/Library/Developer/Xcode/iOS DeviceSupport/*",
