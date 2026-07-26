@@ -44,14 +44,11 @@ struct RuleIconTile: View {
                 .scaledToFit()
                 .frame(width: size, height: size)
         } else {
-            RoundedRectangle(cornerRadius: size * 0.26, style: .continuous)
-                .fill(style.color.gradient)
+            // 无品牌 logo 的用裸单色 SF Symbol,与裸 logo 保持一致的安静感
+            Image(systemName: style.symbol)
+                .font(.system(size: size * 0.58, weight: .medium))
+                .foregroundStyle(.white.opacity(0.82))
                 .frame(width: size, height: size)
-                .overlay {
-                    Image(systemName: style.symbol)
-                        .font(.system(size: size * 0.44, weight: .semibold))
-                        .foregroundStyle(.white)
-                }
         }
     }
 }

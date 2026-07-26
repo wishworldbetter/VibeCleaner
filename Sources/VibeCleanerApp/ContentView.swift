@@ -431,7 +431,6 @@ private struct RuleDetailPanel: View {
     private var header: some View {
         HStack(alignment: .top, spacing: 14) {
             RuleIconTile(rule: rule, size: 46)
-                .shadow(color: style.color.opacity(0.5), radius: 12)
 
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 8) {
