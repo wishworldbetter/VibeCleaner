@@ -24,6 +24,9 @@ enum DockerCLI {
 
 /// 通过 `docker system df` 获取镜像/容器/数据卷/构建缓存的占用分解。
 public enum DockerUsageLister {
+    /// daemon 是否在运行(socket 是否存在)。
+    public static var daemonAvailable: Bool { DockerCLI.daemonAvailable }
+
     public static func entries(pseudoBase: URL) -> [ScanEntry] {
         guard let text = DockerCLI.run(
             ["system", "df", "--format", "{{json .}}"], timeout: 20

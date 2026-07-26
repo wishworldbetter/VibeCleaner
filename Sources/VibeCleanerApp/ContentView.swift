@@ -355,7 +355,9 @@ private struct RuleDetailPanel: View {
                 backRow
                 header
 
-                if rule.safety == .reportOnly && !hasDockerBreakdown && rule.id != "tool.ollama" {
+                if rule.id == "tool.orbstack" && !hasDockerBreakdown {
+                    orbStackOffBanner
+                } else if rule.safety == .reportOnly && !hasDockerBreakdown && rule.id != "tool.ollama" {
                     reportOnlyBox
                 }
 
@@ -620,6 +622,32 @@ private struct RuleDetailPanel: View {
         .overlay(
             RoundedRectangle(cornerRadius: 12, style: .continuous)
                 .stroke(Theme.cardStroke))
+    }
+
+    /// OrbStack 未运行时的提示:虚拟磁盘无法从外部解析,给出明确的启动入口。
+    private var orbStackOffBanner: some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: "moon.zzz.fill")
+                .foregroundStyle(.orange)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("OrbStack 未在运行")
+                    .fontWeight(.medium)
+                Text("虚拟磁盘是 Linux 文件系统镜像,macOS 无法直接解析内部构成;启动后会自动细分并可执行清理")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            Spacer()
+            if model.isStartingOrbStack {
+                HStack(spacing: 6) {
+                    ProgressView().controlSize(.small)
+                    Text("启动中…").font(.caption).foregroundStyle(.secondary)
+                }
+            } else {
+                Button("启动 OrbStack") { model.startOrbStack() }
+            }
+        }
+        .padding(12)
+        .background(.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
     }
 
     private var reportOnlyBox: some View {

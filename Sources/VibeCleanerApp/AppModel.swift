@@ -151,13 +151,35 @@ final class AppModel {
         }
     }
 
+    var isStartingOrbStack = false
+
+    /// 用户明确要求时才拉起 OrbStack,起来后自动细分并加载清单。
+    func startOrbStack() {
+        guard !isStartingOrbStack else { return }
+        isStartingOrbStack = true
+        Task {
+            await Task.detached(priority: .userInitiated) {
+                _ = try? Process.run(
+                    URL(fileURLWithPath: "/usr/bin/open"), arguments: ["-a", "OrbStack"])
+                for _ in 0..<40 {
+                    if DockerUsageLister.daemonAvailable { break }
+                    try? await Task.sleep(for: .seconds(1))
+                }
+            }.value
+            try? await Task.sleep(for: .seconds(2))
+            isStartingOrbStack = false
+            refineOrbStackIfNeeded(force: true)
+            loadDockerInventory(force: true)
+        }
+    }
+
     /// 扫描高峰期 docker df 常超时导致 OrbStack 只剩一个大镜像文件条目;
     /// 扫描结束磁盘空闲后补拉一次分解并原位替换。
-    private func refineOrbStackIfNeeded() {
+    private func refineOrbStackIfNeeded(force: Bool = false) {
         guard let current = results.first(where: { $0.rule.id == "tool.orbstack" }),
-              !current.entries.isEmpty,
-              !current.entries.contains(where: { $0.url.path.contains("/docker/") })
-        else { return }
+              !current.entries.isEmpty else { return }
+        let hasBreakdown = current.entries.contains { $0.url.path.contains("/docker/") }
+        guard force || !hasBreakdown else { return }
 
         let diskEntries = current.entries
         Task {
