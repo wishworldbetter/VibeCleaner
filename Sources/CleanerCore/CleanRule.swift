@@ -6,6 +6,7 @@ public struct CleanRule: Identifiable, Hashable, Sendable, Codable {
         case xcode
         case packageManager = "pm"
         case tool
+        case worktrees = "wt"
         case system = "sys"
     }
 
@@ -50,6 +51,7 @@ public extension CleanRule.Category {
         case .xcode: "Xcode 与模拟器"
         case .packageManager: "包管理器缓存"
         case .tool: "容器与工具"
+        case .worktrees: "Worktrees"
         case .system: "系统与下载"
         }
     }

@@ -3,7 +3,7 @@ import Foundation
 /// 内置清理规则。模式以 `/*` 结尾的按子项清理(保留父目录),
 /// 其余整目录删除(相关工具会自动重建)。
 public enum BuiltinRules {
-    public static let all: [CleanRule] = xcode + packageManagers + tools + system
+    public static let all: [CleanRule] = xcode + packageManagers + tools + worktrees + system
 
     // MARK: - Xcode 与模拟器
 
@@ -224,19 +224,24 @@ public enum BuiltinRules {
             safety: .reportOnly,
             note: "Docker/Linux 虚拟机磁盘镜像,请用 `docker system prune` 或在 OrbStack 里删镜像/容器来瘦身"),
         CleanRule(
-            id: "tool.codex-worktrees",
-            name: "Codex Worktrees",
-            category: .tool,
-            paths: ["~/.codex/worktrees/*/*"],
-            safety: .reportOnly,
-            note: "Codex 并行任务派生的 git worktree;逐个显示未提交/未推送状态,删除走 git worktree remove"),
-        CleanRule(
             id: "tool.ollama",
             name: "Ollama 模型",
             category: .tool,
             paths: ["~/.ollama/models"],
             safety: .reportOnly,
             note: "本地大模型权重,按模型列出,点行尾垃圾桶单个删除(ollama rm)"),
+    ]
+
+    // MARK: - Worktrees
+
+    public static let worktrees: [CleanRule] = [
+        CleanRule(
+            id: "tool.codex-worktrees",
+            name: "Codex Worktrees",
+            category: .worktrees,
+            paths: ["~/.codex/worktrees/*/*"],
+            safety: .reportOnly,
+            note: "Codex 并行任务派生的 git worktree;逐个显示未提交/未推送状态,删除走 git worktree remove"),
     ]
 
     // MARK: - 系统与下载

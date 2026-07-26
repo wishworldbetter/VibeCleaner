@@ -19,6 +19,7 @@ enum Theme {
         case .xcode: .blue
         case .packageManager: .orange
         case .tool: .purple
+        case .worktrees: .teal
         case .system: .pink
         }
     }

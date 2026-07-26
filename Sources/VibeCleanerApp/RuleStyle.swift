@@ -119,6 +119,7 @@ struct RuleStyle {
         case .xcode: return RuleStyle(symbol: "hammer.fill", color: .blue)
         case .packageManager: return RuleStyle(symbol: "shippingbox.fill", color: .orange)
         case .tool: return RuleStyle(symbol: "wrench.and.screwdriver.fill", color: .purple)
+        case .worktrees: return RuleStyle(symbol: "arrow.triangle.branch", color: .teal)
         case .system: return RuleStyle(symbol: "internaldrive.fill", color: .pink)
         }
     }
