@@ -577,7 +577,41 @@ private struct RuleDetailPanel: View {
         _ title: String, items: [DockerItem], expanded: Binding<Bool>
     ) -> some View {
         let total = items.reduce(Int64(0)) { $0 + $1.size }
-        return DisclosureGroup(isExpanded: expanded) {
+        return VStack(spacing: 0) {
+            // 整行都是展开/收起热区,不只小三角
+            Button {
+                withAnimation(.snappy) { expanded.wrappedValue.toggle() }
+            } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: "chevron.right")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .rotationEffect(expanded.wrappedValue ? .degrees(90) : .zero)
+                    Text(title).font(.headline)
+                    Spacer()
+                    Text("\(items.count) 个 · \(Formatting.bytes(total))")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .monospacedDigit()
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            if expanded.wrappedValue {
+                sectionRows(items)
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .background(Theme.card)
+        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .stroke(Theme.cardStroke))
+    }
+
+    private func sectionRows(_ items: [DockerItem]) -> some View {
             VStack(spacing: 0) {
                 ForEach(items) { item in
                     HStack(spacing: 12) {
@@ -609,23 +643,6 @@ private struct RuleDetailPanel: View {
                 }
             }
             .padding(.top, 4)
-        } label: {
-            HStack {
-                Text(title).font(.headline)
-                Spacer()
-                Text("\(items.count) 个 · \(Formatting.bytes(total))")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .monospacedDigit()
-            }
-        }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
-        .background(Theme.card)
-        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .stroke(Theme.cardStroke))
     }
 
     /// 推荐维护命令卡片:显示命令原文,App 内一键执行。
