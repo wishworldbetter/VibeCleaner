@@ -126,9 +126,9 @@ public enum BuiltinRules {
             id: "pm.pnpm",
             name: "pnpm store",
             category: .packageManager,
-            paths: ["~/Library/pnpm/store", "~/.pnpm-store"],
+            paths: ["~/Library/pnpm/store/*", "~/.pnpm-store/*"],
             safety: .caution,
-            note: "内容寻址存储;已装项目不受影响(硬链接),重装需重新下载"),
+            note: "按版本目录列出:旧版本(如 v3/v10)可整删;现用版本建议 pnpm store prune"),
         CleanRule(
             id: "pm.bun",
             name: "Bun",
