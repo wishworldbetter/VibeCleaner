@@ -730,6 +730,16 @@ private struct RuleDetailPanel: View {
 
             Spacer(minLength: 12)
 
+            Button {
+                NSWorkspace.shared.activateFileViewerSelecting([info.path])
+            } label: {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+            }
+            .buttonStyle(.borderless)
+            .help("在 Finder 中显示")
+
             Text(Formatting.bytes(info.size))
                 .monospacedDigit()
                 .foregroundStyle(.secondary)
@@ -750,6 +760,7 @@ private struct RuleDetailPanel: View {
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 9)
+        .contentShape(Rectangle())   // 整行可命中,右键任意位置都能出菜单
         .contextMenu {
             Button("在 Finder 中显示") {
                 NSWorkspace.shared.activateFileViewerSelecting([info.path])
