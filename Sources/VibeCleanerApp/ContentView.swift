@@ -31,9 +31,7 @@ struct ContentView: View {
 
     private var topBar: some View {
         HStack(spacing: 12) {
-            Image(systemName: "wand.and.sparkles")
-                .font(.title2)
-                .foregroundStyle(Theme.accentGradient)
+            BrandMark(size: 26)
             VStack(alignment: .leading, spacing: 1) {
                 Text("VibeCleaner")
                     .font(.title3.weight(.bold))

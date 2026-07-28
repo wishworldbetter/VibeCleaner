@@ -6,3 +6,4 @@ xcuserdata/
 *.xcodeproj
 __pycache__/
 *.pyc
+dist/

@@ -1,0 +1,189 @@
+#!/usr/bin/env bash
+#
+# 把 SwiftPM 可执行产物打成 Developer ID 签名的 VibeCleaner.app,可选公证 + DMG。
+#
+# 用法:
+#   scripts/package.sh                     # 通用二进制 + 组包 + 签名
+#   scripts/package.sh --notarize          # 追加公证 + 装订(需先存好凭据,见下)
+#   scripts/package.sh --notarize --dmg    # 再打一个签名 + 公证过的 DMG
+#   scripts/package.sh --arch arm64        # 只出 Apple Silicon,构建快一半
+#
+# 首次公证前存一次凭据(存在钥匙串,之后不用再输):
+#   xcrun notarytool store-credentials vibecleaner-notary \
+#     --apple-id <你的 Apple ID> --team-id DM5Z8Y9C3V --password <App 专用密码>
+#   App 专用密码在 https://account.apple.com 「登录与安全 → App 专用密码」生成。
+#
+# 环境变量覆盖:
+#   SIGN_IDENTITY   签名身份,默认自动挑第一张 Developer ID Application
+#   BUNDLE_ID       默认 com.xsoul.VibeCleaner
+#   NOTARY_PROFILE  notarytool 钥匙串凭据名,默认 vibecleaner-notary
+#   VERSION         版本号,默认 1.0.0
+
+set -euo pipefail
+
+cd "$(dirname "$0")/.."
+ROOT="$PWD"
+
+APP_NAME="VibeCleaner"
+EXECUTABLE="VibeCleaner"
+RESOURCE_BUNDLE="VibeCleaner_VibeCleanerApp.bundle"   # SwiftPM 生成,名字 = 包名_目标名
+BUNDLE_ID="${BUNDLE_ID:-com.xsoul.VibeCleaner}"
+NOTARY_PROFILE="${NOTARY_PROFILE:-vibecleaner-notary}"
+VERSION="${VERSION:-1.0.0}"
+BUILD_NUMBER="$(git rev-list --count HEAD 2>/dev/null || echo 1)"
+MIN_MACOS="15.0"
+
+DIST="$ROOT/dist"
+APP="$DIST/$APP_NAME.app"
+
+ARCHS=(arm64 x86_64)
+DO_NOTARIZE=0
+DO_DMG=0
+
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --notarize) DO_NOTARIZE=1 ;;
+        --dmg)      DO_DMG=1 ;;
+        --arch)     ARCHS=("$2"); shift ;;
+        -h|--help)  sed -n '2,25p' "$0"; exit 0 ;;
+        *)          echo "未知参数:$1" >&2; exit 2 ;;
+    esac
+    shift
+done
+
+step() { printf '\n\033[1;36m▸ %s\033[0m\n' "$*"; }
+die()  { printf '\033[1;31m✗ %s\033[0m\n' "$*" >&2; exit 1; }
+
+# ── 1. 签名身份 ────────────────────────────────────────────────────────────
+if [ -z "${SIGN_IDENTITY:-}" ]; then
+    SIGN_IDENTITY="$(security find-identity -v -p codesigning \
+        | grep 'Developer ID Application' | head -1 \
+        | sed -E 's/.*"(.*)"/\1/')"
+fi
+[ -n "$SIGN_IDENTITY" ] || die "钥匙串里没有 Developer ID Application 证书,先去 developer.apple.com 申请并下载"
+TEAM_ID="$(printf '%s' "$SIGN_IDENTITY" | sed -E 's/.*\(([A-Z0-9]+)\)$/\1/')"
+echo "签名身份:$SIGN_IDENTITY(Team $TEAM_ID)"
+
+# ── 2. 构建 ────────────────────────────────────────────────────────────────
+step "构建 release(${ARCHS[*]})"
+ARCH_FLAGS=()
+for a in "${ARCHS[@]}"; do ARCH_FLAGS+=(--arch "$a"); done
+swift build -c release "${ARCH_FLAGS[@]}"
+BIN_PATH="$(swift build -c release "${ARCH_FLAGS[@]}" --show-bin-path)"
+[ -x "$BIN_PATH/$EXECUTABLE" ] || die "没找到可执行文件:$BIN_PATH/$EXECUTABLE"
+
+# ── 3. 组 .app ─────────────────────────────────────────────────────────────
+step "组装 $APP_NAME.app"
+rm -rf "$APP"
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+
+cp "$BIN_PATH/$EXECUTABLE" "$APP/Contents/MacOS/$EXECUTABLE"
+# Bundle.module 的查找顺序里第一项是 Bundle.main.resourceURL,所以放 Resources 下
+[ -d "$BIN_PATH/$RESOURCE_BUNDLE" ] \
+    || die "没找到资源包 $BIN_PATH/$RESOURCE_BUNDLE(Bundle.module 会 fatalError)"
+cp -R "$BIN_PATH/$RESOURCE_BUNDLE" "$APP/Contents/Resources/"
+
+# 图标:优先现成的 icns,其次用 1024×1024 的 PNG 现生成一套
+ICON_ENTRY=""
+if [ -f "$ROOT/assets/AppIcon.icns" ]; then
+    cp "$ROOT/assets/AppIcon.icns" "$APP/Contents/Resources/AppIcon.icns"
+    ICON_ENTRY="AppIcon"
+elif [ -f "$ROOT/assets/AppIcon.png" ]; then
+    ICONSET="$(mktemp -d)/AppIcon.iconset"
+    mkdir -p "$ICONSET"
+    for size in 16 32 128 256 512; do
+        sips -z $size $size          "$ROOT/assets/AppIcon.png" --out "$ICONSET/icon_${size}x${size}.png"      >/dev/null
+        sips -z $((size*2)) $((size*2)) "$ROOT/assets/AppIcon.png" --out "$ICONSET/icon_${size}x${size}@2x.png" >/dev/null
+    done
+    iconutil -c icns "$ICONSET" -o "$APP/Contents/Resources/AppIcon.icns"
+    ICON_ENTRY="AppIcon"
+else
+    echo "⚠️  assets/AppIcon.png 不存在,先用系统默认图标"
+fi
+
+cat > "$APP/Contents/Info.plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleName</key>                  <string>$APP_NAME</string>
+    <key>CFBundleDisplayName</key>           <string>$APP_NAME</string>
+    <key>CFBundleExecutable</key>            <string>$EXECUTABLE</string>
+    <key>CFBundleIdentifier</key>            <string>$BUNDLE_ID</string>
+    <key>CFBundlePackageType</key>           <string>APPL</string>
+    <key>CFBundleInfoDictionaryVersion</key> <string>6.0</string>
+    <key>CFBundleShortVersionString</key>    <string>$VERSION</string>
+    <key>CFBundleVersion</key>               <string>$BUILD_NUMBER</string>
+    <key>LSMinimumSystemVersion</key>        <string>$MIN_MACOS</string>
+    <key>LSApplicationCategoryType</key>     <string>public.app-category.utilities</string>
+    <key>NSHighResolutionCapable</key>       <true/>
+    <key>NSHumanReadableCopyright</key>      <string>Copyright © 2026. All rights reserved.</string>
+${ICON_ENTRY:+    <key>CFBundleIconFile</key>              <string>$ICON_ENTRY</string>}
+    <key>NSDesktopFolderUsageDescription</key>   <string>扫描并清理桌面下的开发缓存与 worktree。</string>
+    <key>NSDocumentsFolderUsageDescription</key> <string>扫描并清理「文稿」下的开发缓存与 worktree。</string>
+    <key>NSDownloadsFolderUsageDescription</key> <string>扫描并清理「下载」下的开发缓存。</string>
+</dict>
+</plist>
+PLIST
+
+plutil -lint "$APP/Contents/Info.plist" >/dev/null || die "Info.plist 格式错了"
+
+# ── 4. 签名 ────────────────────────────────────────────────────────────────
+# 由内到外:嵌套的资源包先签,最后签 .app 本身。
+# --options runtime 打开 Hardened Runtime(公证的硬性要求),
+# --timestamp 打安全时间戳(证书过期后签名仍有效,同样是公证要求)。
+step "Developer ID 签名"
+codesign --force --options runtime --timestamp \
+    --sign "$SIGN_IDENTITY" "$APP/Contents/Resources/$RESOURCE_BUNDLE"
+codesign --force --options runtime --timestamp \
+    --sign "$SIGN_IDENTITY" "$APP"
+
+codesign --verify --strict --deep --verbose=2 "$APP"
+echo "── 签名详情 ──"
+codesign -dv --verbose=4 "$APP" 2>&1 | grep -E 'Authority|TeamIdentifier|Runtime|Identifier'
+
+# ── 5. 公证 ────────────────────────────────────────────────────────────────
+if [ "$DO_NOTARIZE" = 1 ]; then
+    step "提交公证(几分钟,--wait 会一直等)"
+    ZIP="$DIST/$APP_NAME-$VERSION.zip"
+    # 必须用 ditto,zip 命令会丢掉符号链接和扩展属性,导致公证失败
+    ditto -c -k --keepParent "$APP" "$ZIP"
+    xcrun notarytool submit "$ZIP" --keychain-profile "$NOTARY_PROFILE" --wait \
+        || die "公证失败。看详情:xcrun notarytool log <submission-id> --keychain-profile $NOTARY_PROFILE"
+
+    step "装订公证票据"
+    xcrun stapler staple "$APP"
+    rm -f "$ZIP"
+    # 重新打一份带票据的 zip,给直接下载 zip 的用户
+    ditto -c -k --keepParent "$APP" "$ZIP"
+    echo "→ $ZIP"
+fi
+
+# ── 6. DMG ─────────────────────────────────────────────────────────────────
+if [ "$DO_DMG" = 1 ]; then
+    step "打 DMG"
+    DMG="$DIST/$APP_NAME-$VERSION.dmg"
+    STAGE="$(mktemp -d)/$APP_NAME"
+    mkdir -p "$STAGE"
+    cp -R "$APP" "$STAGE/"
+    ln -s /Applications "$STAGE/Applications"
+    rm -f "$DMG"
+    hdiutil create -volname "$APP_NAME" -srcfolder "$STAGE" \
+        -ov -format UDZO "$DMG" >/dev/null
+
+    codesign --force --timestamp --sign "$SIGN_IDENTITY" "$DMG"
+    if [ "$DO_NOTARIZE" = 1 ]; then
+        xcrun notarytool submit "$DMG" --keychain-profile "$NOTARY_PROFILE" --wait \
+            || die "DMG 公证失败"
+        xcrun stapler staple "$DMG"
+    fi
+    echo "→ $DMG"
+fi
+
+# ── 7. 收尾自检 ────────────────────────────────────────────────────────────
+step "Gatekeeper 自检"
+# 未公证时这里必然报 "Unnotarized Developer ID",属预期
+spctl -a -vvv -t install "$APP" 2>&1 || true
+echo
+echo "产物:$APP"
+lipo -archs "$APP/Contents/MacOS/$EXECUTABLE" | sed 's/^/架构:/'
