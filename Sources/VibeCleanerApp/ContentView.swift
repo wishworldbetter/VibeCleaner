@@ -739,13 +739,8 @@ private struct RuleDetailPanel: View {
                     }
                     Button("取消", role: .cancel) { pendingWorktreeDelete = nil }
                 } message: {
-                    if let info = pendingWorktreeDelete, info.isRisky {
-                        Text("该 worktree 有 \(info.dirtyFiles) 个未提交改动"
-                            + ((info.unpushedCommits ?? 0) > 0 ? "、\(info.unpushedCommits!) 个未推送提交" : "")
-                            + (info.unpushedCommits == nil ? "、且仓库无远端可对照" : "")
-                            + ",将以 --force 删除,这些工作会永久丢失。")
-                    } else {
-                        Text("干净 worktree:提交都在主仓/远端,git worktree remove 可安全删除。")
+                    if let info = pendingWorktreeDelete {
+                        Text(worktreeDeleteWarning(info))
                     }
                 }
             }
@@ -804,28 +799,32 @@ private struct RuleDetailPanel: View {
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
                     Text(info.repoName).fontWeight(.medium)
-                    if let branch = info.branch {
-                        Text(branch)
-                            .font(.caption2)
-                            .padding(.horizontal, 5).padding(.vertical, 1.5)
-                            .background(Color.white.opacity(0.08), in: Capsule())
-                            .foregroundStyle(.secondary)
-                    }
+                    // 徽章只回答一件事:删了会丢什么
+                    Text(info.branch ?? "无分支")
+                        .font(.caption2)
+                        .padding(.horizontal, 5).padding(.vertical, 1.5)
+                        .background(Color.white.opacity(0.08), in: Capsule())
+                        .foregroundStyle(info.branch == nil ? .orange : .secondary)
+                        .help(info.branch == nil
+                              ? "游离检出:HEAD 直接指着某个提交,没有分支拴着它"
+                              : "分支 \(info.branch!) 不会被删除,它上面的提交都还在")
                     if info.dirtyFiles > 0 {
-                        worktreeBadge("\(info.dirtyFiles) 未提交", .orange)
-                            .help("有 \(info.dirtyFiles) 个文件改动尚未 commit,删除会丢失")
+                        worktreeBadge("\(info.dirtyFiles) 个改动没提交", .orange)
+                            .help("这些文件改了还没 commit,删掉 worktree 就没了")
                     }
-                    if let unpushed = info.unpushedCommits, unpushed > 0 {
-                        worktreeBadge("\(unpushed) 未推送", .orange)
-                            .help("有 \(unpushed) 个提交不在任何远端分支上,删除后无法找回")
-                    }
-                    if info.unpushedCommits == nil {
-                        worktreeBadge("无远端", .gray)
-                            .help("仓库没有配置远端,无法判断提交是否已备份;删除前请自行确认")
+                    if info.orphanCommits > 0 {
+                        worktreeBadge("\(info.orphanCommits) 个提交只在这里", .orange)
+                            .help("这些提交不在任何分支和远端上,删掉之后没有任何东西指向它们,找不回来")
                     }
                     if !info.isRisky {
-                        worktreeBadge("干净", .green)
-                            .help("没有未提交改动,所有提交都已在远端分支上,可安全删除")
+                        worktreeBadge("可安全删除", .green)
+                            .help("没有没提交的改动,提交也都在分支上——分支不会被删,所以什么都不会丢")
+                    }
+                    if let modified = info.lastModified {
+                        Text(Formatting.age(since: modified))
+                            .font(.caption2)
+                            .foregroundStyle(.tertiary)
+                            .help("最后一次有文件改动的时间")
                     }
                 }
                 Text(abbreviatePath(info.path.path))
@@ -873,6 +872,25 @@ private struct RuleDetailPanel: View {
                 NSWorkspace.shared.activateFileViewerSelecting([info.path])
             }
         }
+    }
+
+    /// 删除确认里的话:直接说会丢什么,不提 git 术语。
+    private func worktreeDeleteWarning(_ info: WorktreeInfo) -> String {
+        guard info.isRisky else {
+            return "没有没提交的改动,提交也都在分支上。删掉这个工作副本不会丢任何东西——分支本身不会被删。"
+        }
+        var losses: [String] = []
+        if info.dirtyFiles > 0 {
+            losses.append("\(info.dirtyFiles) 个改了还没提交的文件")
+        }
+        if info.orphanCommits > 0 {
+            losses.append("\(info.orphanCommits) 个只存在于这里的提交(不在任何分支上)")
+        }
+        var text = "删掉之后这些东西找不回来:" + losses.joined(separator: "、") + "。"
+        if !info.hasRemote {
+            text += "\n这个仓库没有配远端,也就没有别处的备份。"
+        }
+        return text
     }
 
     private func worktreeBadge(_ text: String, _ color: Color) -> some View {

@@ -1,24 +1,32 @@
 import Foundation
 
 /// 一个 git worktree 及其安全状态。
-/// 判据全部来自 worktree 本地的 git 状态,不依赖会话库的时间戳。
+/// 判据只回答一件事:**删了会丢什么**。全部来自 worktree 本地的 git 状态。
 public struct WorktreeInfo: Identifiable, Sendable {
     public let path: URL
     public let repoName: String
     /// 主仓路径。
     public let parentRepo: URL
+    /// 分支名;nil = 游离检出(HEAD 直接指着 commit,没有分支拴着)。
     public let branch: String?
     public let size: Int64
-    /// 未提交改动的文件数。
+    /// 最后一次有文件被改动的时间。
+    public let lastModified: Date?
+    /// 未提交改动的文件数——删了这些改动就没了。
     public let dirtyFiles: Int
-    /// 领先上游的未推送提交数;nil = 无上游分支(无法判断,按有风险对待)。
-    public let unpushedCommits: Int?
+    /// 只存在于这个 worktree 的提交数:不在任何分支、也不在任何远端上。
+    ///
+    /// 关键在于 `git worktree remove` **不删分支**,所以挂在分支上的提交删完照样活着,
+    /// 哪怕它一次都没推送过。真正会变成没人引用的,只有游离检出上的提交。
+    public let orphanCommits: Int
+    /// 仓库有没有配远端。不参与风险判定,只用来在说明里提一句「本地没有备份」。
+    public let hasRemote: Bool
 
     public var id: String { path.path }
 
     /// 删除是否有丢失工作的风险。
     public var isRisky: Bool {
-        dirtyFiles > 0 || (unpushedCommits ?? 1) > 0
+        dirtyFiles > 0 || orphanCommits > 0
     }
 }
 
@@ -110,31 +118,29 @@ public enum WorktreeDiscovery {
                 dirty += 1
             }
         }
+        // 游离检出返回 nil:短 SHA 对「删不删」这个决定没有任何帮助,
+        // UI 那边显示「无分支」更能说明问题——正是没有分支拴着才有丢失风险。
+        _ = (oid, hexDigits)
         if let head, head != "(detached)" { return (head, dirty) }
-        // 游离检出:显示短 SHA 比字面 "HEAD" 有用得多;无提交的空仓 oid 是 "(initial)"
-        if let oid, oid.count >= 7,
-           oid.unicodeScalars.allSatisfy(hexDigits.contains) {
-            return ("分离 " + String(oid.prefix(7)), dirty)
-        }
         return (nil, dirty)
     }
 
     /// 单个 worktree 的 git 状态(不含尺寸——尺寸走 DirectorySizer 的批量任务池)。
     /// hasRemote 由调用方按主仓算好一次:同一个仓的所有 worktree 共享 config,
     /// 逐个 `git remote` 是白花子进程。请在后台线程调用。
-    static func collectState(path: URL, hasRemote: Bool)
-        -> (branch: String?, dirtyFiles: Int, unpushedCommits: Int?) {
+    static func collectState(path: URL)
+        -> (branch: String?, dirtyFiles: Int, orphanCommits: Int) {
         let status = runGit(["-C", path.path, "status", "--porcelain=v2", "--branch"])
             .map(parseStatusV2) ?? (branch: nil, dirtyFiles: 0)
 
-        // 未推送 = HEAD 上不存在于任何远端分支的提交数(不依赖上游设置,
-        // 游离 HEAD 也能判);仓库没有远端时无从对照 → nil。
-        let unpushed: Int? = hasRemote
-            ? runGit(["-C", path.path, "rev-list", "--count", "HEAD", "--not", "--remotes"])
-                .flatMap { Int($0.trimmingCharacters(in: .whitespacesAndNewlines)) }
-            : nil
+        // 「删了就没人引用」的提交数:HEAD 上既不在任何分支、也不在任何远端上的。
+        // 不看上游设置,也不区分有没有远端——挂在分支上就是安全的,因为
+        // git worktree remove 不动分支。
+        let orphans = runGit(
+            ["-C", path.path, "rev-list", "--count", "HEAD", "--not", "--branches", "--remotes"])
+            .flatMap { Int($0.trimmingCharacters(in: .whitespacesAndNewlines)) } ?? 0
 
-        return (status.branch, status.dirtyFiles, unpushed)
+        return (status.branch, status.dirtyFiles, orphans)
     }
 
     /// 待采集的 worktree:路径 + 它的主仓。
@@ -212,11 +218,9 @@ public enum WorktreeDiscovery {
         //    否则最大的那个会独自拖住整轮
         let paths = candidates.map { URL(fileURLWithPath: $0.path) }
         let states = ParallelMap.run(candidates) { candidate in
-            collectState(
-                path: URL(fileURLWithPath: candidate.path),
-                hasRemote: remoteByRepo[candidate.parent] ?? false)
+            collectState(path: URL(fileURLWithPath: candidate.path))
         }
-        let sizes = DirectorySizer.sizes(of: paths)
+        let stats = DirectorySizer.stats(of: paths)
 
         return (0..<candidates.count).map { index in
             WorktreeInfo(
@@ -224,9 +228,11 @@ public enum WorktreeDiscovery {
                 repoName: paths[index].lastPathComponent,
                 parentRepo: URL(fileURLWithPath: candidates[index].parent),
                 branch: states[index].branch,
-                size: sizes[index],
+                size: stats[index].bytes,
+                lastModified: stats[index].newestModification,
                 dirtyFiles: states[index].dirtyFiles,
-                unpushedCommits: states[index].unpushedCommits)
+                orphanCommits: states[index].orphanCommits,
+                hasRemote: remoteByRepo[candidates[index].parent] ?? false)
         }
         .sorted { $0.size > $1.size }
     }

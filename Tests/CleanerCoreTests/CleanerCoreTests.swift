@@ -102,21 +102,46 @@ final class CleanerCoreTests: XCTestCase {
     }
 
     func testStatusV2ParsingDetached() {
+        // 游离检出没有分支名。短 SHA 对「删不删」没帮助,所以不返回,
+        // UI 显示「无分支」——正是没分支拴着才有丢失风险。
         let status = WorktreeDiscovery.parseStatusV2("""
         # branch.oid 9419b09aa1c2d3e4f5061728394a5b6c7d8e9f01
         # branch.head (detached)
         """)
-        XCTAssertEqual(status.branch, "分离 9419b09")
+        XCTAssertNil(status.branch)
         XCTAssertEqual(status.dirtyFiles, 0)
     }
 
-    func testStatusV2ParsingUnbornRepo() {
-        // 空仓的 oid 是字面量 "(initial)",不能当 SHA 截前 7 位
-        let status = WorktreeDiscovery.parseStatusV2("""
-        # branch.oid (initial)
-        # branch.head (detached)
-        """)
-        XCTAssertNil(status.branch)
+    // MARK: - 删除风险判据
+
+    func testRiskIsAboutWhatGetsLost() {
+        func make(dirty: Int, orphans: Int, branch: String?) -> WorktreeInfo {
+            WorktreeInfo(path: URL(fileURLWithPath: "/x"), repoName: "x",
+                         parentRepo: URL(fileURLWithPath: "/p"), branch: branch,
+                         size: 0, lastModified: nil,
+                         dirtyFiles: dirty, orphanCommits: orphans, hasRemote: false)
+        }
+        // 挂在分支上、没有未提交改动 = 安全,哪怕仓库根本没有远端:
+        // git worktree remove 不删分支,提交都还在
+        XCTAssertFalse(make(dirty: 0, orphans: 0, branch: "feature").isRisky)
+        XCTAssertTrue(make(dirty: 3, orphans: 0, branch: "feature").isRisky)
+        // 游离检出上的提交没有分支拴着,删了就没人引用了
+        XCTAssertTrue(make(dirty: 0, orphans: 2, branch: nil).isRisky)
+    }
+
+    // MARK: - 时间显示
+
+    func testAgeFormatting() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        func age(daysAgo: Double) -> String {
+            Formatting.age(since: now.addingTimeInterval(-daysAgo * 86_400), now: now)
+        }
+        XCTAssertEqual(age(daysAgo: 0), "今天")
+        XCTAssertEqual(age(daysAgo: 1), "昨天")
+        XCTAssertEqual(age(daysAgo: 5), "5 天前")
+        XCTAssertEqual(age(daysAgo: 70), "2 个月前")
+        XCTAssertEqual(age(daysAgo: 400), "1 年多前")
+        XCTAssertEqual(age(daysAgo: 800), "2 年前")
     }
 
     // MARK: - ClaudeProjects
