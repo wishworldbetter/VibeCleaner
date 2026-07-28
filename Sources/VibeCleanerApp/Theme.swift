@@ -71,3 +71,22 @@ struct NebulaBackground: View {
         .ignoresSafeArea()
     }
 }
+
+/// 字节数,数值变化时数字翻牌(与星图中心一致)。
+struct AnimatedBytes: View {
+    var bytes: Int64
+    var size: CGFloat = 22
+    var weight: Font.Weight = .bold
+    var design: Font.Design = .rounded
+    var gradient: Bool = false
+
+    var body: some View {
+        Text(Formatting.bytes(bytes))
+            .font(.system(size: size, weight: weight, design: design))
+            .monospacedDigit()
+            .contentTransition(.numericText(value: Double(bytes)))
+            .animation(.snappy, value: bytes)
+            .foregroundStyle(
+                gradient ? AnyShapeStyle(Theme.accentGradient) : AnyShapeStyle(.primary))
+    }
+}

@@ -344,9 +344,8 @@ private struct GroupHeader: View {
 
                 Spacer(minLength: 10)
 
-                Text(Formatting.bytes(group.total))
-                    .font(.system(size: 14))
-                    .monospacedDigit()
+                // 扫描时分组总量一批批往上涨,用和星图中心一样的翻牌效果
+                AnimatedBytes(bytes: group.total, size: 14, weight: .regular, design: .default)
             }
             .padding(.horizontal, 8)
             .padding(.vertical, 8)

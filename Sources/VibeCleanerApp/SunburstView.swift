@@ -529,13 +529,7 @@ struct SunburstView: View {
     }
 
     private func bigNumber(_ bytes: Int64, gradient: Bool) -> some View {
-        Text(Formatting.bytes(bytes))
-            .font(.system(size: 22, weight: .bold, design: .rounded))
-            .monospacedDigit()
-            .contentTransition(.numericText(value: Double(bytes)))
-            .animation(.snappy, value: bytes)
-            .foregroundStyle(
-                gradient ? AnyShapeStyle(Theme.accentGradient) : AnyShapeStyle(.primary))
+        AnimatedBytes(bytes: bytes, gradient: gradient)
     }
 
     private func tooltip(for seg: Segment) -> some View {
