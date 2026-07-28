@@ -133,7 +133,10 @@ struct ContentView: View {
                                 }
                                 // 缩进到分组标题的文字起点,层级一眼可见
                                 .padding(.leading, 18)
-                                .transition(.opacity.combined(with: .move(edge: .top)))
+                                // 只淡入淡出:展开的「打开」感由 LazyVStack 自己的高度
+                                // 动画交代。加 .move 会让这一坨额外平移自身高度,和下方
+                                // 行的重排叠在一起,看着就是整篇在上下窜。
+                                .transition(.opacity)
                             }
                         }
                     }
