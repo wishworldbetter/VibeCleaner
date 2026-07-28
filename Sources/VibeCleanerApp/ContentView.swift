@@ -345,7 +345,9 @@ private struct RuleDetailPanel: View {
                 backRow
                 header
 
-                if rule.id == "tool.orbstack" && !hasDockerBreakdown {
+                if rule.id == "tool.orbstack" && model.isRefiningOrbStack {
+                    orbStackLoadingBanner
+                } else if rule.id == "tool.orbstack" && !hasDockerBreakdown {
                     orbStackOffBanner
                 } else if rule.safety == .reportOnly && !hasDockerBreakdown
                             && rule.id != "tool.ollama"
@@ -393,7 +395,11 @@ private struct RuleDetailPanel: View {
             .padding(.bottom, 16)
         }
         .task(id: rule.id) {
-            if hasDockerBreakdown {
+            // docker system df 要好几秒,扫描时不跑;进这一页才拉分解和清单
+            if rule.id == "tool.orbstack" {
+                model.refineOrbStackIfNeeded()
+                model.loadDockerInventory()
+            } else if hasDockerBreakdown {
                 model.loadDockerInventory()
             }
             if rule.id == "tool.codex-worktrees" {
@@ -446,11 +452,13 @@ private struct RuleDetailPanel: View {
                 Text(rule.note)
                     .font(.callout)
                     .foregroundStyle(.secondary)
-                Text(rule.paths.joined(separator: "   "))
-                    .font(.caption)
-                    .foregroundStyle(.tertiary)
-                    .lineLimit(1)
-                    .help(rule.paths.joined(separator: "\n"))
+                if !rule.paths.isEmpty {
+                    Text(rule.paths.joined(separator: "   "))
+                        .font(.caption)
+                        .foregroundStyle(.tertiary)
+                        .lineLimit(1)
+                        .help(rule.paths.joined(separator: "\n"))
+                }
             }
 
             Spacer()
@@ -860,6 +868,24 @@ private struct RuleDetailPanel: View {
     }
 
     /// OrbStack 未运行时的提示:虚拟磁盘无法从外部解析,给出明确的启动入口。
+    /// 分解要问 docker system df,进页面才开始拉——先说清楚在等什么,
+    /// 免得跟「OrbStack 未在运行」看起来一样。
+    private var orbStackLoadingBanner: some View {
+        HStack(spacing: 10) {
+            ProgressView().controlSize(.small)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("正在读取 Docker 占用分解…")
+                    .fontWeight(.medium)
+                Text("docker system df 需要几秒,镜像/容器/数据卷越多越慢")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            Spacer()
+        }
+        .padding(12)
+        .background(Theme.card, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+    }
+
     private var orbStackOffBanner: some View {
         HStack(alignment: .top, spacing: 10) {
             Image(systemName: "moon.zzz.fill")

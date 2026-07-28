@@ -38,17 +38,17 @@ public enum CacheScanner {
                                 return RuleScanResult(rule: rule, entries: entries)
                             }
                             let urls = rule.paths.flatMap { PathExpander.expand($0) }
-                            let entries = urls
-                                .map { ScanEntry(url: $0, size: DirectorySizer.size(of: $0, exclusiveOnly: rule.exclusiveSizeOnly)) }
+                            // 一条规则展开出的路径共用一个任务池:一个 4 GB 的
+                            // ~/Library/Caches/* 条目不该让同规则的其他条目排队干等
+                            let sizes = DirectorySizer.sizes(
+                                of: urls, exclusiveOnly: rule.exclusiveSizeOnly)
+                            let entries = zip(urls, sizes)
+                                .map { ScanEntry(url: $0, size: $1) }
                                 .sorted { $0.size > $1.size }
-
-                            // OrbStack 的虚拟磁盘从外面看是一个大文件;daemon 在跑时
-                            // 用 docker system df 展示内部分解(扫描高峰期若超时,
-                            // 由上层在扫描结束后调 OrbStackRefresher 补拉)。
-                            if rule.id == "tool.orbstack",
-                               let refined = OrbStackRefresher.refinedEntries(diskEntries: entries) {
-                                return RuleScanResult(rule: rule, entries: refined)
-                            }
+                            // OrbStack 的虚拟磁盘从外面看是一个大文件,内部分解要问
+                            // `docker system df`——实测 2~20s(取决于 daemon 忙不忙),
+                            // 不能挡在扫描完成的路上。这里只报磁盘占用,分解由上层
+                            // 拿到条目后异步调 OrbStackRefresher 补拉。
                             return RuleScanResult(rule: rule, entries: entries)
                         }
                     }

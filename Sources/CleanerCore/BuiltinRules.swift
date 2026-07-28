@@ -239,9 +239,11 @@ public enum BuiltinRules {
             id: "tool.codex-worktrees",
             name: "Git Worktrees",
             category: .worktrees,
-            paths: ["~/.codex/worktrees/*/*"],
+            // 全量发现不按固定路径扫(worktree 可以建在任何地方),这里留空,
+            // 详情页也就不显示那条会误导人的路径模式。
+            paths: [],
             safety: .reportOnly,
-            note: "从 Codex 会话库定位主仓,全量发现其登记的派生 worktree(不限于 ~/.codex);删除走 git worktree remove"),
+            note: "从主仓派生的工作副本,按仓分组;删除走 git worktree remove,不动主仓"),
     ]
 
     // MARK: - 系统与下载

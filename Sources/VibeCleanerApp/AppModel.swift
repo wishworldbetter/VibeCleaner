@@ -38,7 +38,12 @@ final class AppModel {
     var dockerInventory: DockerInventory?
     var isLoadingInventory = false
 
-    private let totalRuleCount = BuiltinRules.all.count
+    /// worktree 规则不走通用路径扫描:WorktreeDiscovery 全量发现时已经算过尺寸,
+    /// 再展开一次 ~/.codex/worktrees/*/* 就是把同一批几十万文件重算一遍。
+    private let scanRules = BuiltinRules.all.filter { $0.id != "tool.codex-worktrees" }
+    /// +1 = worktree 全量发现。它也贡献总量,不算进进度的话,进度条说"扫完了"之后
+    /// 数字还会自己跳一下。
+    private var totalRuleCount: Int { scanRules.count + 1 }
     private var scannedRuleCount = 0
     var scanProgressText: String { "\(scannedRuleCount)/\(totalRuleCount)" }
 
@@ -158,21 +163,24 @@ final class AppModel {
         isBusy = true
         scannedRuleCount = 0
         Task {
-            for await result in CacheScanner.scan(rules: BuiltinRules.all) {
+            // 与规则扫描并行起步(它要几秒,排在后面等于进页面才开始转),
+            // 但一起等到齐才收工——总量不该在进度条走完之后再跳。
+            async let worktreeScan: Void = discoverWorktrees(force: true)
+            for await result in CacheScanner.scan(rules: scanRules) {
                 scannedRuleCount += 1
                 apply(result)
             }
+            await worktreeScan
+            scannedRuleCount += 1
             // 不做任何默认勾选:删什么由用户自己决定。
             pruneSelection()
             isBusy = false
-            refineOrbStackIfNeeded()
-            loadWorktrees(force: true)
         }
     }
 
     /// 定向重扫:只刷新受影响的规则,其余数据纹丝不动。
     func rescanRules(_ ids: Set<String>) {
-        let rules = BuiltinRules.all.filter { ids.contains($0.id) }
+        let rules = scanRules.filter { ids.contains($0.id) }
         guard !rules.isEmpty else { return }
         Task {
             for await result in CacheScanner.scan(rules: rules) {
@@ -191,20 +199,22 @@ final class AppModel {
     var removingWorktreeID: String?
 
     func loadWorktrees(force: Bool = false) {
+        Task { await discoverWorktrees(force: force) }
+    }
+
+    private func discoverWorktrees(force: Bool) async {
         guard force || worktrees == nil, !isLoadingWorktrees else { return }
         isLoadingWorktrees = true
-        Task {
-            let discovered = await Task.detached(priority: .utility) {
-                WorktreeDiscovery.discoverAll()
-            }.value
-            worktrees = discovered
-            isLoadingWorktrees = false
-            // 全量发现结果回填规则条目,星图/总量覆盖 ~/.codex 之外的 worktree
-            if let rule = BuiltinRules.all.first(where: { $0.id == "tool.codex-worktrees" }) {
-                apply(RuleScanResult(
-                    rule: rule,
-                    entries: discovered.map { ScanEntry(url: $0.path, size: $0.size) }))
-            }
+        let discovered = await Task.detached(priority: .utility) {
+            WorktreeDiscovery.discoverAll()
+        }.value
+        worktrees = discovered
+        isLoadingWorktrees = false
+        // 全量发现结果回填规则条目,星图/总量覆盖 ~/.codex 之外的 worktree
+        if let rule = BuiltinRules.all.first(where: { $0.id == "tool.codex-worktrees" }) {
+            apply(RuleScanResult(
+                rule: rule,
+                entries: discovered.map { ScanEntry(url: $0.path, size: $0.size) }))
         }
     }
 
@@ -220,8 +230,8 @@ final class AppModel {
                 ? "已删除 worktree \(info.repoName),释放 \(Formatting.bytes(info.size))"
                 : "删除 \(info.repoName) 失败(git worktree remove 报错)"
             removingWorktreeID = nil
+            // 重新发现即会回填规则条目,不必再走一次通用扫描
             loadWorktrees(force: true)
-            rescanRules(["tool.codex-worktrees"])
         }
     }
 
@@ -265,16 +275,22 @@ final class AppModel {
         }
     }
 
-    /// 扫描高峰期 docker df 常超时导致 OrbStack 只剩一个大镜像文件条目;
-    /// 扫描结束磁盘空闲后补拉一次分解并原位替换。
-    private func refineOrbStackIfNeeded(force: Bool = false) {
-        guard let current = results.first(where: { $0.rule.id == "tool.orbstack" }),
+    /// `docker system df` 要 2~20s(daemon 越忙越慢),而分解只有点进 OrbStack 详情
+    /// 才看得到——所以扫描只报磁盘占用,分解等进详情页时才拉,拉到再原位替换。
+    /// 两者总量只差 0.25 GB(镜像/卷的逻辑大小 vs 稀疏镜像文件的实占),星图不受影响。
+    var isRefiningOrbStack = false
+
+    func refineOrbStackIfNeeded(force: Bool = false) {
+        guard !isRefiningOrbStack,
+              let current = results.first(where: { $0.rule.id == "tool.orbstack" }),
               !current.entries.isEmpty else { return }
         let hasBreakdown = current.entries.contains { $0.url.path.contains("/docker/") }
         guard force || !hasBreakdown else { return }
 
         let diskEntries = current.entries
+        isRefiningOrbStack = true
         Task {
+            defer { isRefiningOrbStack = false }
             guard let refined = await Task.detached(priority: .utility, operation: {
                 OrbStackRefresher.refinedEntries(diskEntries: diskEntries)
             }).value else { return }

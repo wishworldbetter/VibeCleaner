@@ -22,9 +22,11 @@ public struct WorktreeInfo: Identifiable, Sendable {
     }
 }
 
+/// 全局 let 是惰性且线程安全的:git 路径探测只做一次,不必每次调用都 stat 一遍。
+private let gitBinary = CommandRunner.findBinary(["/usr/bin/git", "/opt/homebrew/bin/git"])
+
 private func runGit(_ arguments: [String]) -> String? {
-    guard let binary = CommandRunner.findBinary(["/usr/bin/git", "/opt/homebrew/bin/git"])
-    else { return nil }
+    guard let binary = gitBinary else { return nil }
     return CommandRunner.run(binary: binary, arguments: arguments, timeout: 30)
 }
 
@@ -87,77 +89,124 @@ public enum WorktreeDiscovery {
         return Array(paths.dropFirst())
     }
 
-    /// 采集单个 worktree 的状态与大小。请在后台线程调用。
-    static func collectInfo(path: URL, parent: URL) -> WorktreeInfo {
-        var branch = runGit(["-C", path.path, "rev-parse", "--abbrev-ref", "HEAD"])?
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        if branch == "HEAD" {
-            // 游离检出:显示短 SHA 比字面 "HEAD" 有用得多
-            let sha = runGit(["-C", path.path, "rev-parse", "--short", "HEAD"])?
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-            branch = sha.map { "分离 " + $0 }
+    /// 解析 `git status --porcelain=v2 --branch`:一次调用同时拿到分支名(或游离时的短
+    /// SHA)和未提交文件数,省掉 rev-parse ×2。纯函数,可测。
+    static func parseStatusV2(_ output: String) -> (branch: String?, dirtyFiles: Int) {
+        let hexDigits = CharacterSet(charactersIn: "0123456789abcdef")
+        var head: String?
+        var oid: String?
+        var dirty = 0
+        for line in output.split(separator: "\n") {
+            if line.hasPrefix("# branch.head ") {
+                head = String(line.dropFirst("# branch.head ".count))
+            } else if line.hasPrefix("# branch.oid ") {
+                oid = String(line.dropFirst("# branch.oid ".count))
+            } else if !line.hasPrefix("#") {
+                dirty += 1
+            }
         }
+        if let head, head != "(detached)" { return (head, dirty) }
+        // 游离检出:显示短 SHA 比字面 "HEAD" 有用得多;无提交的空仓 oid 是 "(initial)"
+        if let oid, oid.count >= 7,
+           oid.unicodeScalars.allSatisfy(hexDigits.contains) {
+            return ("分离 " + String(oid.prefix(7)), dirty)
+        }
+        return (nil, dirty)
+    }
 
-        let dirty = runGit(["-C", path.path, "status", "--porcelain"])
-            .map { $0.split(separator: "\n").count } ?? 0
+    /// 单个 worktree 的 git 状态(不含尺寸——尺寸走 DirectorySizer 的批量任务池)。
+    /// hasRemote 由调用方按主仓算好一次:同一个仓的所有 worktree 共享 config,
+    /// 逐个 `git remote` 是白花子进程。请在后台线程调用。
+    static func collectState(path: URL, hasRemote: Bool)
+        -> (branch: String?, dirtyFiles: Int, unpushedCommits: Int?) {
+        let status = runGit(["-C", path.path, "status", "--porcelain=v2", "--branch"])
+            .map(parseStatusV2) ?? (branch: nil, dirtyFiles: 0)
 
         // 未推送 = HEAD 上不存在于任何远端分支的提交数(不依赖上游设置,
         // 游离 HEAD 也能判);仓库没有远端时无从对照 → nil。
-        let hasRemote = !(runGit(["-C", path.path, "remote"]) ?? "")
-            .trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         let unpushed: Int? = hasRemote
             ? runGit(["-C", path.path, "rev-list", "--count", "HEAD", "--not", "--remotes"])
                 .flatMap { Int($0.trimmingCharacters(in: .whitespacesAndNewlines)) }
             : nil
 
-        return WorktreeInfo(
-            path: path,
-            repoName: path.lastPathComponent,
-            parentRepo: parent,
-            branch: branch,
-            size: DirectorySizer.size(of: path),
-            dirtyFiles: dirty,
-            unpushedCommits: unpushed)
+        return (status.branch, status.dirtyFiles, unpushed)
+    }
+
+    /// 待采集的 worktree:路径 + 它的主仓。
+    private struct Candidate {
+        let path: String
+        let parent: String
     }
 
     /// 全量发现。请在后台线程调用。
+    /// 每一步都是「一批彼此独立的 git 子进程 / 目录遍历」,所以整条链路走 ParallelMap:
+    /// 上百个会话种子和几十万文件的尺寸统计串行跑要几十秒。
     public static func discoverAll() -> [WorktreeInfo] {
         let fileManager = FileManager.default
-        var byPath: [String: WorktreeInfo] = [:]
 
-        // 1) 会话库种子 → 主仓 → 登记的全部派生 worktree
-        var repos = Set<String>()
-        for seed in filteredSeeds(codexSessionSeeds()) {
-            if let repo = mainRepo(of: seed) { repos.insert(repo.path) }
-        }
-        for repoPath in repos {
-            guard let porcelain = runGit(["-C", repoPath, "worktree", "list", "--porcelain"])
-            else { continue }
+        // 1) 会话库种子 → 主仓(种子有上百个,但去重后通常只剩几个仓)
+        let seeds = filteredSeeds(codexSessionSeeds())
+        let repos = Array(Set(ParallelMap.run(seeds) { mainRepo(of: $0)?.path }.compactMap { $0 }))
+
+        // 2) 每个主仓登记的全部派生 worktree(无论散落在哪)
+        var candidates: [Candidate] = []
+        var seen = Set<String>()
+        let listings = ParallelMap.run(repos) { runGit(["-C", $0, "worktree", "list", "--porcelain"]) }
+        for (index, porcelain) in listings.enumerated() {
+            guard let porcelain else { continue }
             for wtPath in parseWorktreeList(porcelain)
-            where fileManager.fileExists(atPath: wtPath) && byPath[wtPath] == nil {
-                byPath[wtPath] = collectInfo(
-                    path: URL(fileURLWithPath: wtPath),
-                    parent: URL(fileURLWithPath: repoPath))
+            where fileManager.fileExists(atPath: wtPath) && seen.insert(wtPath).inserted {
+                candidates.append(Candidate(path: wtPath, parent: repos[index]))
             }
         }
 
-        // 2) ~/.codex/worktrees 目录兜底(覆盖会话库没记录、甚至主仓已删的孤儿)
+        // 3) ~/.codex/worktrees 目录兜底(覆盖会话库没记录、甚至主仓已删的孤儿)
         if let hashDirs = try? fileManager.contentsOfDirectory(
             at: CodexWorktreeLister.home, includingPropertiesForKeys: nil) {
             for hashDir in hashDirs {
                 guard let entries = try? fileManager.contentsOfDirectory(
                     at: hashDir, includingPropertiesForKeys: nil) else { continue }
-                for entry in entries where byPath[entry.path] == nil {
+                for entry in entries where !seen.contains(entry.path) {
                     let gitFile = entry.appendingPathComponent(".git")
                     guard let content = try? String(contentsOf: gitFile, encoding: .utf8),
                           let parent = CodexWorktreeLister.parentRepo(fromGitFile: content)
                     else { continue }
-                    byPath[entry.path] = collectInfo(path: entry, parent: parent)
+                    seen.insert(entry.path)
+                    candidates.append(Candidate(path: entry.path, parent: parent.path))
                 }
             }
         }
 
-        return byPath.values.sorted { $0.size > $1.size }
+        // 4) 远端探测按主仓做一次
+        let parents = Array(Set(candidates.map(\.parent)))
+        let hasRemoteFlags = ParallelMap.run(parents) { repo in
+            !(runGit(["-C", repo, "remote"]) ?? "")
+                .trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
+        let remoteByRepo = Dictionary(uniqueKeysWithValues: zip(parents, hasRemoteFlags))
+
+        // 5) git 状态(子进程为主)和递归尺寸(全流程的大头)分开跑:
+        //    尺寸交给 DirectorySizer 的批量接口,让所有 worktree 共用一个任务池,
+        //    否则最大的那个会独自拖住整轮
+        let paths = candidates.map { URL(fileURLWithPath: $0.path) }
+        let states = ParallelMap.run(candidates) { candidate in
+            collectState(
+                path: URL(fileURLWithPath: candidate.path),
+                hasRemote: remoteByRepo[candidate.parent] ?? false)
+        }
+        let sizes = DirectorySizer.sizes(of: paths)
+
+        return (0..<candidates.count).map { index in
+            WorktreeInfo(
+                path: paths[index],
+                repoName: paths[index].lastPathComponent,
+                parentRepo: URL(fileURLWithPath: candidates[index].parent),
+                branch: states[index].branch,
+                size: sizes[index],
+                dirtyFiles: states[index].dirtyFiles,
+                unpushedCommits: states[index].unpushedCommits)
+        }
+        .sorted { $0.size > $1.size }
     }
 }
 

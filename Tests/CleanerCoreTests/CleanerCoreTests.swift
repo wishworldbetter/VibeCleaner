@@ -88,6 +88,37 @@ final class CleanerCoreTests: XCTestCase {
         XCTAssertEqual(seeds.map(\.path), ["/Applications"])
     }
 
+    func testStatusV2ParsingOnBranch() {
+        let status = WorktreeDiscovery.parseStatusV2("""
+        # branch.oid 9419b09aa1c2d3e4f5061728394a5b6c7d8e9f01
+        # branch.head feat/avoid-passive-runtime-wake
+        # branch.upstream origin/feat/avoid-passive-runtime-wake
+        # branch.ab +2 -0
+        1 .M N... 100644 100644 100644 aaa bbb src/main.swift
+        ? untracked.txt
+        """)
+        XCTAssertEqual(status.branch, "feat/avoid-passive-runtime-wake")
+        XCTAssertEqual(status.dirtyFiles, 2)   // 已跟踪的改动 + 未跟踪文件都算
+    }
+
+    func testStatusV2ParsingDetached() {
+        let status = WorktreeDiscovery.parseStatusV2("""
+        # branch.oid 9419b09aa1c2d3e4f5061728394a5b6c7d8e9f01
+        # branch.head (detached)
+        """)
+        XCTAssertEqual(status.branch, "分离 9419b09")
+        XCTAssertEqual(status.dirtyFiles, 0)
+    }
+
+    func testStatusV2ParsingUnbornRepo() {
+        // 空仓的 oid 是字面量 "(initial)",不能当 SHA 截前 7 位
+        let status = WorktreeDiscovery.parseStatusV2("""
+        # branch.oid (initial)
+        # branch.head (detached)
+        """)
+        XCTAssertNil(status.branch)
+    }
+
     // MARK: - CodexWorktreeLister
 
     func testWorktreeGitFileParsing() {
