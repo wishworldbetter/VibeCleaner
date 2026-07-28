@@ -31,9 +31,14 @@ private func runGit(_ arguments: [String]) -> String? {
 }
 
 /// 全量 worktree 发现:
-/// Codex 会话库的 cwd → 主仓集合 → `git worktree list` 登记的全部派生 worktree
-/// (无论散落在哪);再用 ~/.codex/worktrees 目录兜底主仓已删的孤儿。
+/// 各家 agent 的会话记录 → cwd 种子 → 主仓集合 → `git worktree list` 登记的全部
+/// 派生 worktree(无论散落在哪);再用 ~/.codex/worktrees 目录兜底主仓已删的孤儿。
 public enum WorktreeDiscovery {
+    /// 种子来源合并:只认 Codex 的话,用 Claude Code 开的仓一个都发现不了。
+    static func sessionSeeds() -> [String] {
+        codexSessionSeeds() + ClaudeProjects.workspaceSeeds()
+    }
+
     /// 从 Codex 会话库读出所有工作目录(只读打开,Codex 在跑也不冲突)。
     static func codexSessionSeeds() -> [String] {
         let db = ("~/.codex/state_5.sqlite" as NSString).expandingTildeInPath
@@ -144,23 +149,35 @@ public enum WorktreeDiscovery {
     public static func discoverAll() -> [WorktreeInfo] {
         let fileManager = FileManager.default
 
-        // 1) 会话库种子 → 主仓(种子有上百个,但去重后通常只剩几个仓)
-        let seeds = filteredSeeds(codexSessionSeeds())
-        let repos = Array(Set(ParallelMap.run(seeds) { mainRepo(of: $0)?.path }.compactMap { $0 }))
-
-        // 2) 每个主仓登记的全部派生 worktree(无论散落在哪)
         var candidates: [Candidate] = []
         var seen = Set<String>()
-        let listings = ParallelMap.run(repos) { runGit(["-C", $0, "worktree", "list", "--porcelain"]) }
-        for (index, porcelain) in listings.enumerated() {
-            guard let porcelain else { continue }
-            for wtPath in parseWorktreeList(porcelain)
-            where fileManager.fileExists(atPath: wtPath) && seen.insert(wtPath).inserted {
-                candidates.append(Candidate(path: wtPath, parent: repos[index]))
+        var listedRepos = Set<String>()
+
+        /// 把一批主仓登记的派生 worktree 收进来(跳过已收过的仓和路径)。
+        func harvest(_ repoPaths: [String]) {
+            let fresh = repoPaths.filter { listedRepos.insert($0).inserted }
+            guard !fresh.isEmpty else { return }
+            let listings = ParallelMap.run(fresh) {
+                runGit(["-C", $0, "worktree", "list", "--porcelain"])
+            }
+            for (index, porcelain) in listings.enumerated() {
+                guard let porcelain else { continue }
+                for wtPath in parseWorktreeList(porcelain)
+                where fileManager.fileExists(atPath: wtPath) && seen.insert(wtPath).inserted {
+                    candidates.append(Candidate(path: wtPath, parent: fresh[index]))
+                }
             }
         }
 
-        // 3) ~/.codex/worktrees 目录兜底(覆盖会话库没记录、甚至主仓已删的孤儿)
+        // 1) 会话种子 → 主仓(种子有上百个,但去重后通常只剩几个仓)
+        let seeds = filteredSeeds(sessionSeeds())
+        let repos = Set(ParallelMap.run(seeds) { mainRepo(of: $0)?.path }.compactMap { $0 })
+
+        // 2) 每个主仓登记的全部派生 worktree(无论散落在哪)
+        harvest(Array(repos))
+
+        // 3) ~/.codex/worktrees 目录兜底(覆盖会话没记录、甚至主仓已删的孤儿)
+        var orphanParents: [String] = []
         if let hashDirs = try? fileManager.contentsOfDirectory(
             at: CodexWorktreeLister.home, includingPropertiesForKeys: nil) {
             for hashDir in hashDirs {
@@ -173,11 +190,16 @@ public enum WorktreeDiscovery {
                     else { continue }
                     seen.insert(entry.path)
                     candidates.append(Candidate(path: entry.path, parent: parent.path))
+                    orphanParents.append(parent.path)
                 }
             }
         }
 
-        // 4) 远端探测按主仓做一次
+        // 4) 顺藤摸瓜:兜底反查出来的主仓,它的其他 worktree 同样该被发现——
+        //    否则一个仓只要没被任何 agent 会话记录过,就只能看见落在 ~/.codex 下的那些
+        harvest(orphanParents.filter { fileManager.fileExists(atPath: $0) })
+
+        // 5) 远端探测按主仓做一次
         let parents = Array(Set(candidates.map(\.parent)))
         let hasRemoteFlags = ParallelMap.run(parents) { repo in
             !(runGit(["-C", repo, "remote"]) ?? "")
@@ -185,7 +207,7 @@ public enum WorktreeDiscovery {
         }
         let remoteByRepo = Dictionary(uniqueKeysWithValues: zip(parents, hasRemoteFlags))
 
-        // 5) git 状态(子进程为主)和递归尺寸(全流程的大头)分开跑:
+        // 6) git 状态(子进程为主)和递归尺寸(全流程的大头)分开跑:
         //    尺寸交给 DirectorySizer 的批量接口,让所有 worktree 共用一个任务池,
         //    否则最大的那个会独自拖住整轮
         let paths = candidates.map { URL(fileURLWithPath: $0.path) }

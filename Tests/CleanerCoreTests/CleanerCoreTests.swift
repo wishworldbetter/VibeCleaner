@@ -119,6 +119,37 @@ final class CleanerCoreTests: XCTestCase {
         XCTAssertNil(status.branch)
     }
 
+    // MARK: - ClaudeProjects
+
+    func testClaudeProjectCwdExtraction() {
+        // 目录名不可反解,cwd 只能从 jsonl 里读
+        let line = #"{"type":"user","cwd":"/Users/x/repo/ios-dev/vibecleaner","gitBranch":"main"}"#
+        XCTAssertEqual(ClaudeProjects.firstCwd(inJSONL: line),
+                       "/Users/x/repo/ios-dev/vibecleaner")
+    }
+
+    func testClaudeProjectCwdUnescapes() {
+        // JSON 里 \/ 是 /,\\ 是单个反斜杠
+        let line = #"{"cwd":"/Users/x\/a b\\c"}"#
+        XCTAssertEqual(ClaudeProjects.firstCwd(inJSONL: line), #"/Users/x/a b\c"#)
+    }
+
+    func testClaudeProjectCwdSkipsHeaderLines() {
+        // 前几行(会话元信息)没有 cwd,要一直找到第一条消息
+        let text = """
+        {"type":"summary","sessionId":"abc"}
+        {"mode":"default","sessionId":"abc"}
+        {"type":"user","cwd":"/Users/x/proj","message":{}}
+        """
+        XCTAssertEqual(ClaudeProjects.firstCwd(inJSONL: text), "/Users/x/proj")
+    }
+
+    func testClaudeProjectCwdRejectsTruncated() {
+        // 只读了文件开头,值可能被截断——宁可没有也不要半截路径
+        XCTAssertNil(ClaudeProjects.firstCwd(inJSONL: #"{"cwd":"/Users/x/pro"#))
+        XCTAssertNil(ClaudeProjects.firstCwd(inJSONL: #"{"cwdx":"/Users/x"}"#))
+    }
+
     // MARK: - CodexWorktreeLister
 
     func testWorktreeGitFileParsing() {
