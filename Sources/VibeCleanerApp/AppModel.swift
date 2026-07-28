@@ -17,13 +17,6 @@ struct VisibleGroup {
     var total: Int64 { results.reduce(0) { $0 + $1.totalSize } }
     var maxSize: Int64 { results.map(\.totalSize).max() ?? 0 }
 
-    /// 组内最严格的一档:有一条要谨慎,整组就标谨慎——折叠不能把警告藏掉。
-    var safety: SafetyLevel {
-        if results.contains(where: { $0.rule.safety == .reportOnly }) { return .reportOnly }
-        if results.contains(where: { $0.rule.safety == .caution }) { return .caution }
-        return .safe
-    }
-
     /// 收起时替代明细的一行:谁占了大头。
     var summary: String {
         let top = results.prefix(3)

@@ -335,10 +335,6 @@ private struct GroupHeader: View {
                     .foregroundStyle(.tertiary)
                     .monospacedDigit()
 
-                if group.safety == .caution {
-                    SafetyBadge(safety: .caution)
-                }
-
                 // 收起时用「谁占了大头」代替明细,而不是只留一个总数。
                 // 默认全收起,这行就是首屏的主要信息。
                 if !expanded {
