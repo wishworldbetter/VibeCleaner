@@ -9,7 +9,9 @@ public struct WorktreeInfo: Identifiable, Sendable {
     public let parentRepo: URL
     /// 分支名;nil = 游离检出(HEAD 直接指着 commit,没有分支拴着)。
     public let branch: String?
-    public let size: Int64
+    /// 目录占用;nil = 还在算。git 状态几百毫秒就齐了,而遍历几十万文件要好几秒,
+    /// 没必要为了一个不影响「删不删」的数字把整张清单压着不给看。
+    public let size: Int64?
     /// 最后一次有文件被改动的时间。
     public let lastModified: Date?
     /// 未提交改动的文件数——删了这些改动就没了。
@@ -23,6 +25,12 @@ public struct WorktreeInfo: Identifiable, Sendable {
     public let hasRemote: Bool
 
     public var id: String { path.path }
+
+    func withSize(_ size: Int64, modified: Date?) -> WorktreeInfo {
+        WorktreeInfo(path: path, repoName: repoName, parentRepo: parentRepo, branch: branch,
+                     size: size, lastModified: modified, dirtyFiles: dirtyFiles,
+                     orphanCommits: orphanCommits, hasRemote: hasRemote)
+    }
 
     /// 删除是否有丢失工作的风险。
     public var isRisky: Bool {
@@ -149,10 +157,19 @@ public enum WorktreeDiscovery {
         let parent: String
     }
 
-    /// 全量发现。请在后台线程调用。
+    /// 全量发现,尺寸算完才返回。测试与一次性调用用这个。
+    public static func discoverAll() -> [WorktreeInfo] {
+        var result: [WorktreeInfo] = []
+        discover { result = $0 }
+        return result
+    }
+
+    /// 流式发现:先把 git 状态齐了的清单交出去(几百毫秒),再随着每个 worktree
+    /// 的尺寸算完陆续回调更新后的整份清单。请在后台线程调用。
+    ///
     /// 每一步都是「一批彼此独立的 git 子进程 / 目录遍历」,所以整条链路走 ParallelMap:
     /// 上百个会话种子和几十万文件的尺寸统计串行跑要几十秒。
-    public static func discoverAll() -> [WorktreeInfo] {
+    public static func discover(onUpdate: @escaping ([WorktreeInfo]) -> Void) {
         let fileManager = FileManager.default
 
         var candidates: [Candidate] = []
@@ -220,21 +237,40 @@ public enum WorktreeDiscovery {
         let states = ParallelMap.run(candidates) { candidate in
             collectState(path: URL(fileURLWithPath: candidate.path))
         }
-        let stats = DirectorySizer.stats(of: paths)
 
-        return (0..<candidates.count).map { index in
+        var infos = (0..<candidates.count).map { index in
             WorktreeInfo(
                 path: paths[index],
                 repoName: paths[index].lastPathComponent,
                 parentRepo: URL(fileURLWithPath: candidates[index].parent),
                 branch: states[index].branch,
-                size: stats[index].bytes,
-                lastModified: stats[index].newestModification,
+                size: nil,
+                lastModified: nil,
                 dirtyFiles: states[index].dirtyFiles,
                 orphanCommits: states[index].orphanCommits,
                 hasRemote: remoteByRepo[candidates[index].parent] ?? false)
         }
-        .sorted { $0.size > $1.size }
+        // 7) 判断「删哪个」要的信息到这里就全齐了,先交出去
+        onUpdate(sortedForDisplay(infos))
+
+        // 8) 尺寸是全流程的大头(几十万文件),算完一个报一个
+        _ = DirectorySizer.stats(of: paths) { index, stats in
+            infos[index] = infos[index].withSize(stats.bytes, modified: stats.newestModification)
+            onUpdate(sortedForDisplay(infos))
+        }
+    }
+
+    /// 已知大小的排前面(降序),还没算出来的按发现顺序垫后——
+    /// 否则尺寸陆续到位时整张列表会不停重排,看着像在抽搐。
+    private static func sortedForDisplay(_ infos: [WorktreeInfo]) -> [WorktreeInfo] {
+        infos.enumerated().sorted { left, right in
+            switch (left.element.size, right.element.size) {
+            case let (l?, r?): return l > r
+            case (nil, _?): return false
+            case (_?, nil): return true
+            case (nil, nil): return left.offset < right.offset
+            }
+        }.map(\.element)
     }
 }
 

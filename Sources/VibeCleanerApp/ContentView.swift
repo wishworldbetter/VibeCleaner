@@ -712,12 +712,7 @@ private struct RuleDetailPanel: View {
                     .padding(.top, 40)
             } else {
                 // 树形:主仓为 base,其派生 worktree 缩进列出
-                let groups = Dictionary(grouping: list, by: { $0.parentRepo.path })
-                    .map { (repoPath: $0.key, items: $0.value) }
-                    .sorted { lhs, rhs in
-                        lhs.items.reduce(Int64(0)) { $0 + $1.size }
-                            > rhs.items.reduce(Int64(0)) { $0 + $1.size }
-                    }
+                let groups = worktreeGroups(list)
                 VStack(alignment: .leading, spacing: 12) {
                     ForEach(groups, id: \.repoPath) { group in
                         worktreeRepoCard(repoPath: group.repoPath, items: group.items)
@@ -747,9 +742,20 @@ private struct RuleDetailPanel: View {
         }
     }
 
+    /// 按主仓分组,大的在前。尺寸还没算完的按 0 计,不影响它先上屏。
+    private func worktreeGroups(_ list: [WorktreeInfo]) -> [(repoPath: String, items: [WorktreeInfo])] {
+        Dictionary(grouping: list, by: { $0.parentRepo.path })
+            .map { (repoPath: $0.key, items: $0.value) }
+            .sorted { worktreeTotal($0.items) > worktreeTotal($1.items) }
+    }
+
+    private func worktreeTotal(_ items: [WorktreeInfo]) -> Int64 {
+        items.reduce(Int64(0)) { $0 + ($1.size ?? 0) }
+    }
+
     /// 主仓卡片:base 目录做头,派生 worktree 树形缩进列出。
     private func worktreeRepoCard(repoPath: String, items: [WorktreeInfo]) -> some View {
-        let total = items.reduce(Int64(0)) { $0 + $1.size }
+        let total = worktreeTotal(items)
         return VStack(spacing: 0) {
             HStack(spacing: 8) {
                 Image(systemName: "folder.fill")
@@ -777,7 +783,7 @@ private struct RuleDetailPanel: View {
                 }
             }
 
-            ForEach(items.sorted { $0.size > $1.size }) { info in
+            ForEach(items.sorted { ($0.size ?? -1) > ($1.size ?? -1) }) { info in
                 Divider().padding(.leading, 36)
                 worktreeRow(info)
             }
@@ -846,9 +852,10 @@ private struct RuleDetailPanel: View {
             .buttonStyle(.borderless)
             .help("在 Finder 中显示")
 
-            Text(Formatting.bytes(info.size))
+            // 尺寸还在算:留个占位,别显示 0 B 骗人
+            Text(info.size.map(Formatting.bytes) ?? "计算中…")
                 .monospacedDigit()
-                .foregroundStyle(.secondary)
+                .foregroundStyle(info.size == nil ? .tertiary : .secondary)
 
             if model.removingWorktreeID == info.id {
                 ProgressView().controlSize(.small)

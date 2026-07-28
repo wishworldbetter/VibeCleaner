@@ -240,12 +240,23 @@ final class AppModel {
     private func discoverWorktrees(force: Bool) async {
         guard force || worktrees == nil, !isLoadingWorktrees else { return }
         isLoadingWorktrees = true
-        let discovered = await Task.detached(priority: .utility) {
-            WorktreeDiscovery.discoverAll()
-        }.value
-        worktrees = discovered
+        // git 状态几百毫秒就齐了,尺寸要几秒。分两段收:清单先上屏,
+        // 大小算完一个补一个,总量跟着往上爬,而不是空等十秒再整份蹦出来。
+        for await snapshot in worktreeUpdates() {
+            worktrees = snapshot
+            applyWorktreeEntries()
+        }
         isLoadingWorktrees = false
-        applyWorktreeEntries()
+    }
+
+    private func worktreeUpdates() -> AsyncStream<[WorktreeInfo]> {
+        AsyncStream { continuation in
+            let task = Task.detached(priority: .utility) {
+                WorktreeDiscovery.discover { continuation.yield($0) }
+                continuation.finish()
+            }
+            continuation.onTermination = { _ in task.cancel() }
+        }
     }
 
     /// worktree 清单回填规则条目,星图/总量才能覆盖 ~/.codex 之外的那些。
@@ -255,7 +266,7 @@ final class AppModel {
         else { return }
         apply(RuleScanResult(
             rule: rule,
-            entries: worktrees.map { ScanEntry(url: $0.path, size: $0.size) }))
+            entries: worktrees.map { ScanEntry(url: $0.path, size: $0.size ?? 0) }))
     }
 
     /// git worktree remove 删除;有风险的由 UI 确认后强制。
@@ -274,7 +285,7 @@ final class AppModel {
                 loadWorktrees(force: true)
                 return
             }
-            lastSummary = "已删除 worktree \(info.repoName),释放 \(Formatting.bytes(info.size))"
+            lastSummary = "已删除 worktree \(info.repoName),释放 \(Formatting.bytes(info.size ?? 0))"
             // 就地摘掉这一行。删成功了就只有它没了,没必要为此把全部 worktree
             // 重新发现一遍——那要几秒,行会僵在原地等着,像卡住一样。
             withAnimation(.snappy) {

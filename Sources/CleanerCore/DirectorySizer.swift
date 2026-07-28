@@ -30,7 +30,12 @@ public enum DirectorySizer {
     /// 关键是粒度而不只是并发:一个目录一个任务的话,最大的那个(2 GB 的 worktree)
     /// 会独自拖住整轮,其余核在旁边空转。所以先逐层拆到分片数够喂满所有核,
     /// 再统一分发——等价于 Go 里一个 channel 喂一组 worker,而不是一个目录一个 goroutine。
-    public static func stats(of urls: [URL], exclusiveOnly: Bool = false) -> [DirectoryStats] {
+    /// onRootComplete 在某个入参的全部分片都算完时回调(带下标)。
+    /// 用来做流式上报:大目录要好几秒,没必要等全部算完才让人看见结果。
+    /// 它在工作线程上被调用,只该做轻量的数据更新。
+    public static func stats(of urls: [URL], exclusiveOnly: Bool = false,
+                             onRootComplete: ((Int, DirectoryStats) -> Void)? = nil)
+        -> [DirectoryStats] {
         var totals = [Int64](repeating: 0, count: urls.count)
         // 遍历时顺手记最新 mtime:每个文件多一次比较,等于免费
         var newest = [time_t](repeating: 0, count: urls.count)
@@ -57,18 +62,50 @@ public enum DirectorySizer {
             frontier = next
         }
 
-        let partials = ParallelMap.run(frontier) { walk($0.path, exclusiveOnly: exclusiveOnly) }
-        for (index, shard) in frontier.enumerated() {
-            totals[shard.root] += partials[index].bytes
-            newest[shard.root] = max(newest[shard.root], partials[index].newest)
+        // 每个入参还剩几个分片没算完:减到 0 就可以上报它的最终结果了
+        var remaining = [Int](repeating: 0, count: urls.count)
+        for shard in frontier { remaining[shard.root] += 1 }
+        // 没有分片的(本身是文件、或空目录)当场就有结果
+        if let onRootComplete {
+            for index in 0..<urls.count where remaining[index] == 0 {
+                onRootComplete(index, result(totals[index], newest[index]))
+            }
         }
-        return (0..<urls.count).map { index in
-            DirectoryStats(
-                bytes: totals[index],
-                newestModification: newest[index] > 0
-                    ? Date(timeIntervalSince1970: TimeInterval(newest[index]))
-                    : nil)
+
+        // 分片结果按 root 累加。回调在 ParallelMap 的锁内触发,所以这里的
+        // totals/newest/remaining 都是被同一把锁串起来的,不需要额外同步。
+        let onEach: ((Int, (bytes: Int64, newest: time_t)) -> Void)? =
+            onRootComplete.map { report in
+                { shardIndex, partial in
+                    let root = frontier[shardIndex].root
+                    totals[root] += partial.bytes
+                    newest[root] = max(newest[root], partial.newest)
+                    remaining[root] -= 1
+                    if remaining[root] == 0 {
+                        report(root, result(totals[root], newest[root]))
+                    }
+                }
+            }
+
+        let partials = ParallelMap.run(frontier, onEach: onEach) {
+            walk($0.path, exclusiveOnly: exclusiveOnly)
         }
+        if onEach == nil {
+            // 没人要进度就走原路径,省掉逐项回调
+            for (index, shard) in frontier.enumerated() {
+                totals[shard.root] += partials[index].bytes
+                newest[shard.root] = max(newest[shard.root], partials[index].newest)
+            }
+        }
+        return (0..<urls.count).map { result(totals[$0], newest[$0]) }
+    }
+
+    private static func result(_ bytes: Int64, _ newest: time_t) -> DirectoryStats {
+        DirectoryStats(
+            bytes: bytes,
+            newestModification: newest > 0
+                ? Date(timeIntervalSince1970: TimeInterval(newest))
+                : nil)
     }
 
     /// 待遍历的一棵子树,以及它算在哪个入参头上。
