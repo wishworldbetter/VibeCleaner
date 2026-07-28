@@ -3,7 +3,8 @@ import Foundation
 /// 内置清理规则。模式以 `/*` 结尾的按子项清理(保留父目录),
 /// 其余整目录删除(相关工具会自动重建)。
 public enum BuiltinRules {
-    public static let all: [CleanRule] = xcode + packageManagers + tools + worktrees + system
+    public static let all: [CleanRule] =
+        xcode + packageManagers + tools + runtimeDownloads + worktrees + system
 
     // MARK: - Xcode 与模拟器
 
@@ -181,30 +182,37 @@ public enum BuiltinRules {
             note: "本地仓库,删除后所有依赖需重新下载"),
     ]
 
-    // MARK: - 容器与工具
+    // MARK: - 浏览器与运行时下载
 
-    public static let tools: [CleanRule] = [
+    /// 与「容器与虚拟机」分开:这些是自动化框架自己下的二进制,删了会重新下;
+    /// OrbStack/Ollama 那边装的是你的数据。
+    public static let runtimeDownloads: [CleanRule] = [
         CleanRule(
             id: "tool.playwright",
             name: "Playwright 浏览器",
-            category: .tool,
+            category: .runtimeDownloads,
             paths: ["~/Library/Caches/ms-playwright/*"],
             safety: .safe,
             note: "测试用浏览器二进制(按内核版本列出),npx playwright install 可重装"),
         CleanRule(
             id: "tool.puppeteer",
             name: "Puppeteer 浏览器",
-            category: .tool,
+            category: .runtimeDownloads,
             paths: ["~/.cache/puppeteer/*"],
             safety: .safe,
             note: "Puppeteer 下载的 Chromium"),
         CleanRule(
             id: "tool.electron",
             name: "Electron",
-            category: .tool,
+            category: .runtimeDownloads,
             paths: ["~/Library/Caches/electron"],
             safety: .safe,
             note: "Electron 预编译包缓存"),
+    ]
+
+    // MARK: - 容器与虚拟机
+
+    public static let tools: [CleanRule] = [
         CleanRule(
             id: "tool.docker",
             name: "Docker Desktop 虚拟磁盘",

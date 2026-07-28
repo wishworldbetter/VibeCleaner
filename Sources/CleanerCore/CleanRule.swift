@@ -6,6 +6,9 @@ public struct CleanRule: Identifiable, Hashable, Sendable, Codable {
         case xcode
         case packageManager = "pm"
         case tool
+        /// 自动化框架下载的浏览器内核与 Electron 运行时。从「容器与工具」里拆出来:
+        /// 它们是下载来的、删了自动重来,和 OrbStack/Ollama 那种「你的数据」不是一类。
+        case runtimeDownloads = "rt"
         case worktrees = "wt"
         case system = "sys"
     }
@@ -50,7 +53,8 @@ public extension CleanRule.Category {
         switch self {
         case .xcode: "Xcode 与模拟器"
         case .packageManager: "包管理器缓存"
-        case .tool: "容器与工具"
+        case .tool: "容器与虚拟机"
+        case .runtimeDownloads: "浏览器与运行时下载"
         case .worktrees: "Worktrees"
         case .system: "系统与下载"
         }

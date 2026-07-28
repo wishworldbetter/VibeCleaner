@@ -16,6 +16,23 @@ struct VisibleGroup {
     let results: [RuleScanResult]
     var total: Int64 { results.reduce(0) { $0 + $1.totalSize } }
     var maxSize: Int64 { results.map(\.totalSize).max() ?? 0 }
+
+    /// 组内最严格的一档:有一条要谨慎,整组就标谨慎——折叠不能把警告藏掉。
+    var safety: SafetyLevel {
+        if results.contains(where: { $0.rule.safety == .reportOnly }) { return .reportOnly }
+        if results.contains(where: { $0.rule.safety == .caution }) { return .caution }
+        return .safe
+    }
+
+    /// 收起时替代明细的一行:谁占了大头。
+    var summary: String {
+        let top = results.prefix(3)
+            .filter { $0.totalSize > 0 }
+            .map { "\($0.rule.name) \(Formatting.bytes($0.totalSize))" }
+        let rest = results.count - top.count
+        return rest > 0 ? (top + ["其余 \(rest) 项"]).joined(separator: " · ")
+                        : top.joined(separator: " · ")
+    }
 }
 
 enum RuleSelection {
@@ -109,6 +126,24 @@ final class AppModel {
                 selectedEntryIDs.subtract(ids)
             } else {
                 selectedEntryIDs.formUnion(ids)
+            }
+        }
+    }
+
+    /// 收起的分组。默认全收起:首屏 6 行,每行带「谁占了大头」的摘要,
+    /// 信息没丢,但不用滚就能看完全局,再决定展开哪一组。
+    var collapsedCategories: Set<CleanRule.Category> = Set(CleanRule.Category.allCases)
+
+    func isExpanded(_ category: CleanRule.Category) -> Bool {
+        !collapsedCategories.contains(category)
+    }
+
+    func toggleExpansion(_ category: CleanRule.Category) {
+        withAnimation(.snappy) {
+            if collapsedCategories.contains(category) {
+                collapsedCategories.remove(category)
+            } else {
+                collapsedCategories.insert(category)
             }
         }
     }

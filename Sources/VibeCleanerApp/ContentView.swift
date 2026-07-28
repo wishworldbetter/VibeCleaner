@@ -120,25 +120,17 @@ struct ContentView: View {
                 } else {
                     ForEach(groups, id: \.category) { group in
                         VStack(alignment: .leading, spacing: 10) {
-                            HStack(alignment: .firstTextBaseline) {
-                                Circle()
-                                    .fill(Theme.categoryColor(group.category))
-                                    .frame(width: 7, height: 7)
-                                Text(group.category.displayName)
-                                    .font(.subheadline.weight(.semibold))
-                                    .foregroundStyle(.secondary)
-                                Spacer()
-                                Text(Formatting.bytes(group.total))
-                                    .font(.subheadline)
-                                    .foregroundStyle(.secondary)
-                                    .monospacedDigit()
-                            }
-                            .padding(.horizontal, 4)
+                            GroupHeader(group: group, model: model)
 
-                            VStack(spacing: 8) {
-                                ForEach(group.results) { result in
-                                    RuleCard(result: result, model: model)
+                            if model.isExpanded(group.category) {
+                                VStack(spacing: 6) {
+                                    ForEach(group.results) { result in
+                                        RuleCard(result: result, model: model)
+                                    }
                                 }
+                                // 缩进到分组标题的文字起点,层级一眼可见
+                                .padding(.leading, 18)
+                                .transition(.opacity.combined(with: .move(edge: .top)))
                             }
                         }
                     }
@@ -231,22 +223,18 @@ private struct RuleCard: View {
             withAnimation(.snappy) { model.route = .rule(rule.id) }
         } label: {
             HStack(spacing: 12) {
-                RuleIconTile(rule: rule, size: 30)
+                RuleIconTile(rule: rule, size: 22)
 
-                VStack(alignment: .leading, spacing: 1) {
-                    HStack(spacing: 6) {
-                        Text(rule.name)
-                            .font(.callout.weight(.medium))
-                        if rule.safety != .safe {
-                            SafetyBadge(safety: rule.safety)
-                        }
+                // 说明文字挪进详情页:总览一行 24 条,每条再顶一行静态文案就是一堵墙,
+                // 而那句话既不影响删不删、也不影响删哪个。悬停仍能看到。
+                HStack(spacing: 6) {
+                    Text(rule.name)
+                        .font(.callout.weight(.medium))
+                    if rule.safety != .safe {
+                        SafetyBadge(safety: rule.safety)
                     }
-                    Text(rule.note)
-                        .font(.caption)
-                        .foregroundStyle(.tertiary)
-                        .lineLimit(1)
-                        .help(rule.note + "\n\n" + rule.paths.joined(separator: "\n"))
                 }
+                .help(([rule.note] + rule.paths).joined(separator: "\n"))
 
                 Spacer(minLength: 10)
 
@@ -269,7 +257,7 @@ private struct RuleCard: View {
                     .foregroundStyle(.tertiary)
             }
             .padding(.horizontal, 12)
-            .padding(.vertical, 10)
+            .padding(.vertical, 8)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -306,6 +294,69 @@ private struct RuleCard: View {
         case .partial: "minus.circle.fill"
         case .none: "circle"
         }
+    }
+}
+
+// MARK: - 分组标题(可展开收起)
+
+/// 所有分组统一一种交互:点标题展开/收起,点规则进详情。
+/// 差别只有两点——决策各不相同的分组默认展开、且不给整组勾选框
+/// (一键全选 Xcode 那六项是危险的);整组一个决策的默认收起、可以一次勾完。
+private struct GroupHeader: View {
+    let group: VisibleGroup
+    let model: AppModel
+
+    @State private var hovering = false
+
+    private var category: CleanRule.Category { group.category }
+    private var expanded: Bool { model.isExpanded(category) }
+
+    var body: some View {
+        Button {
+            model.toggleExpansion(category)
+        } label: {
+            HStack(spacing: 10) {
+                Circle()
+                    .fill(Theme.categoryColor(category))
+                    .frame(width: 8, height: 8)
+
+                Text(category.displayName)
+                    // 14pt 没有对应的系统文字样式(title3=15 / body=13),只能写死
+                    .font(.system(size: 14))
+
+                Text("\(group.results.count) 项")
+                    .font(.subheadline)
+                    .foregroundStyle(.tertiary)
+                    .monospacedDigit()
+
+                if group.safety == .caution {
+                    SafetyBadge(safety: .caution)
+                }
+
+                // 收起时用「谁占了大头」代替明细,而不是只留一个总数。
+                // 默认全收起,这行就是首屏的主要信息。
+                if !expanded {
+                    Text(group.summary)
+                        .font(.subheadline)
+                        .foregroundStyle(.tertiary)
+                        .lineLimit(1)
+                }
+
+                Spacer(minLength: 10)
+
+                Text(Formatting.bytes(group.total))
+                    .font(.system(size: 14))
+                    .monospacedDigit()
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 8)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .background(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(hovering ? Theme.card : .clear))
+        .onHover { hovering = $0 }
     }
 }
 
