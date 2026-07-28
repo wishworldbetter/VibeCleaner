@@ -72,6 +72,9 @@ struct ContentView: View {
         .padding(.leading, 84)   // 给左上角红绿灯留位
         .padding(.trailing, 24)
         .frame(height: 58)
+        // macOS 把窗口的初始键盘焦点给第一个可聚焦控件,而这里除了顶栏两个按钮
+        // 没有别的能把焦点接走,刷新按钮就一直挂着蓝色焦点环。⌘R 不受影响。
+        .focusEffectDisabled()
         .contentShape(Rectangle())
         .gesture(WindowDragGesture())
     }
