@@ -245,12 +245,17 @@ final class AppModel {
         }.value
         worktrees = discovered
         isLoadingWorktrees = false
-        // 全量发现结果回填规则条目,星图/总量覆盖 ~/.codex 之外的 worktree
-        if let rule = BuiltinRules.all.first(where: { $0.id == "tool.codex-worktrees" }) {
-            apply(RuleScanResult(
-                rule: rule,
-                entries: discovered.map { ScanEntry(url: $0.path, size: $0.size) }))
-        }
+        applyWorktreeEntries()
+    }
+
+    /// worktree 清单回填规则条目,星图/总量才能覆盖 ~/.codex 之外的那些。
+    private func applyWorktreeEntries() {
+        guard let worktrees,
+              let rule = BuiltinRules.all.first(where: { $0.id == "tool.codex-worktrees" })
+        else { return }
+        apply(RuleScanResult(
+            rule: rule,
+            entries: worktrees.map { ScanEntry(url: $0.path, size: $0.size) }))
     }
 
     /// git worktree remove 删除;有风险的由 UI 确认后强制。
@@ -261,12 +266,21 @@ final class AppModel {
             let succeeded = await Task.detached(priority: .userInitiated) {
                 CodexWorktreeLister.remove(info, force: info.isRisky)
             }.value
-            lastSummary = succeeded
-                ? "已删除 worktree \(info.repoName),释放 \(Formatting.bytes(info.size))"
-                : "删除 \(info.repoName) 失败(git worktree remove 报错)"
             removingWorktreeID = nil
-            // 重新发现即会回填规则条目,不必再走一次通用扫描
-            loadWorktrees(force: true)
+
+            guard succeeded else {
+                lastSummary = "删除 \(info.repoName) 失败(git worktree remove 报错)"
+                // 失败原因未知,重新发现一次拿准真实状态
+                loadWorktrees(force: true)
+                return
+            }
+            lastSummary = "已删除 worktree \(info.repoName),释放 \(Formatting.bytes(info.size))"
+            // 就地摘掉这一行。删成功了就只有它没了,没必要为此把全部 worktree
+            // 重新发现一遍——那要几秒,行会僵在原地等着,像卡住一样。
+            withAnimation(.snappy) {
+                worktrees?.removeAll { $0.id == info.id }
+            }
+            applyWorktreeEntries()
         }
     }
 
