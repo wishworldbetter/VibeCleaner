@@ -169,17 +169,12 @@ private struct MorphCanvas: View, Animatable {
     }
 }
 
-// MARK: - 旭日图主视图
+// MARK: - 位置调色板(旭日图与分组列表圆点共用)
 
-/// 深空旭日图,DaisyDisk 式多层同屏 + 钻取 + 位置彩虹配色 + 补间动画。
-struct SunburstView: View {
-    let model: AppModel
-
-    @State private var hoverSegmentID: String?
-    @State private var hoverLocation: CGPoint = .zero
-    @State private var morphFrom: [Segment] = []
-    @State private var morphProgress: Double = 1.0
-
+/// 位置 → 颜色的数学,抽出来是为了让左侧分组圆点取到分类扇区的真实颜色:
+/// 圆点因此成为货真价实的图例(DaisyDisk 式),列表顺序 = 环上角度顺序,
+/// 色相沿列表自然递进。
+enum SunburstPalette {
     /// 位置 → 色相的分段曲线(DaisyDisk 排布):顶部从春绿起,
     /// 顺时针 黄 → 橙 → 红 → 粉 → 紫 → 蓝,发灰的青色只在收尾快速掠过。
     /// 数值递减穿过 0 表示沿色轮反向走,取模回 [0,1)。
@@ -188,11 +183,11 @@ struct SunburstView: View {
         (0.62, -0.08), (0.75, -0.20), (0.88, -0.32), (1.00, -0.415),
     ]
 
-    private func positionHue(_ start: Double, _ end: Double, offset: Double = 0) -> Double {
+    static func positionHue(_ start: Double, _ end: Double, offset: Double = 0) -> Double {
         let mid = (start + end) / 2
         var u = (mid + Double.pi / 2) / (2 * Double.pi) - offset
         u = (u.truncatingRemainder(dividingBy: 1) + 1).truncatingRemainder(dividingBy: 1)
-        let stops = Self.hueStops
+        let stops = hueStops
         var hue = stops[stops.count - 1].hue
         for i in 1..<stops.count where u <= stops[i].u {
             let (u0, h0) = stops[i - 1]
@@ -205,7 +200,7 @@ struct SunburstView: View {
     }
 
     /// 最大工具的圆周位置,用作色轮偏移:主导项固定落在起点的春绿上。
-    private func dominantHueOffset(groups: [VisibleGroup], total: Int64) -> Double {
+    static func dominantHueOffset(groups: [VisibleGroup], total: Int64) -> Double {
         var angle = -Double.pi / 2
         var best: (bytes: Int64, u: Double) = (0, 0)
         for group in groups {
@@ -220,6 +215,46 @@ struct SunburstView: View {
             angle += categorySweep
         }
         return best.u
+    }
+
+    /// 分类在总览环上的实际扇区色。饱和度/亮度取
+    /// SunburstDraw.fillColor 的 depth 0 数值,改那边要同步这里。
+    static func categoryColor(_ category: CleanRule.Category,
+                              groups: [VisibleGroup]) -> Color {
+        let total = groups.reduce(Int64(0)) { $0 + $1.total }
+        guard total > 0 else { return .teal }
+        let offset = dominantHueOffset(groups: groups, total: total)
+        var angle = -Double.pi / 2
+        for group in groups {
+            let sweep = Double(group.total) / Double(total) * 2 * .pi
+            if group.category == category {
+                return Color(hue: positionHue(angle, angle + sweep, offset: offset),
+                             saturation: 0.52, brightness: 0.94)
+            }
+            angle += sweep
+        }
+        return .teal
+    }
+}
+
+// MARK: - 旭日图主视图
+
+/// 深空旭日图,DaisyDisk 式多层同屏 + 钻取 + 位置彩虹配色 + 补间动画。
+struct SunburstView: View {
+    let model: AppModel
+
+    @State private var hoverSegmentID: String?
+    @State private var hoverLocation: CGPoint = .zero
+    @State private var morphFrom: [Segment] = []
+    @State private var morphProgress: Double = 1.0
+    @State private var centerLabelNaturalWidth: CGFloat = 0
+
+    private func positionHue(_ start: Double, _ end: Double, offset: Double = 0) -> Double {
+        SunburstPalette.positionHue(start, end, offset: offset)
+    }
+
+    private func dominantHueOffset(groups: [VisibleGroup], total: Int64) -> Double {
+        SunburstPalette.dominantHueOffset(groups: groups, total: total)
     }
 
     // MARK: 分段构建
@@ -260,7 +295,7 @@ struct SunburstView: View {
                 title: group.category.displayName,
                 bytes: group.total,
                 active: group.results.contains { model.selection(for: $0) != .none },
-                hint: "点击聚焦该分类"))
+                hint: L("点击聚焦该分类")))
 
             var bigRules: [RuleScanResult] = []
             var smallBytes: Int64 = 0
@@ -283,7 +318,7 @@ struct SunburstView: View {
                     title: res.rule.name,
                     bytes: res.totalSize,
                     active: model.selection(for: res) != .none,
-                    hint: "点击进入"))
+                    hint: L("点击进入")))
                 result.append(contentsOf: entryDecorations(
                     for: res, span: (ruleAngle, ruleAngle + sweep),
                     inner: 0.45, baseOuter: 0.59, maxOuter: 0.92,
@@ -300,10 +335,10 @@ struct SunburstView: View {
                     band: ruleBand,
                     hue: nil,
                     depth: 1,
-                    title: "较小项目",
+                    title: L("较小项目"),
                     bytes: smallBytes,
                     active: false,
-                    hint: "点击聚焦该分类查看"))
+                    hint: L("点击聚焦该分类查看")))
             }
             angle += categorySweep
         }
@@ -343,7 +378,7 @@ struct SunburstView: View {
                 title: res.rule.name,
                 bytes: res.totalSize,
                 active: model.selection(for: res) != .none,
-                hint: "点击进入"))
+                hint: L("点击进入")))
             result.append(contentsOf: entryDecorations(
                 for: res, span: (angle, angle + sweep),
                 inner: 0.36, baseOuter: 0.50, maxOuter: 0.90,
@@ -379,7 +414,7 @@ struct SunburstView: View {
                 title: entry.displayName,
                 bytes: entry.size,
                 active: model.isSelected(entry),
-                hint: "点击进入 \(res.rule.name)"))
+                hint: L("点击进入 \(res.rule.name)")))
             angle += sweep
         }
         return result
@@ -411,7 +446,7 @@ struct SunburstView: View {
                 title: entry.displayName,
                 bytes: entry.size,
                 active: model.isSelected(entry),
-                hint: selectable ? "点击勾选/取消" : nil))
+                hint: selectable ? L("点击勾选/取消") : nil))
             angle += sweep
         }
         if restBytes > 0 {
@@ -423,7 +458,7 @@ struct SunburstView: View {
                 band: (0.26, 0.44),
                 hue: nil,
                 depth: 1,
-                title: "其他 \(res.entries.count - maxSegments) 项",
+                title: L("其他 \(res.entries.count - maxSegments) 项"),
                 bytes: restBytes,
                 active: false,
                 hint: nil))
@@ -452,6 +487,11 @@ struct SunburstView: View {
                     to: segs,
                     hoverID: hoverSegmentID)
                 centerLabel
+                    .fixedSize()
+                    .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) {
+                        centerLabelNaturalWidth = $0
+                    }
+                    .scaleEffect(centerLabelScale(in: geo.size))
                 if let id = hoverSegmentID, let seg = segs.first(where: { $0.id == id }) {
                     tooltip(for: seg)
                         .position(
@@ -486,6 +526,25 @@ struct SunburstView: View {
 
     // MARK: 中心
 
+    /// 圆心洞里能放文字的宽度。洞的内径 = 画布半径 × 最内层 band 起点
+    /// (总览 catBand 0.17 / 分类 ruleBand 0.20 / 工具 0.26,改 band 时要同步)。
+    private func centerHoleWidth(in size: CGSize) -> CGFloat {
+        let radius = max(min(size.width, size.height) / 2 - 24, 0)
+        let hole: Double = switch model.route {
+        case .overview: 0.17
+        case .category: 0.20
+        case .rule: 0.26
+        }
+        return radius * hole * 2 * 0.92
+    }
+
+    /// 整块等比缩放,大数字和下面的小字始终保持同一比例,
+    /// 不用 minimumScaleFactor——那是每行各缩各的,层级会变形。
+    private func centerLabelScale(in size: CGSize) -> CGFloat {
+        guard centerLabelNaturalWidth > 0 else { return 1 }
+        return min(1, centerHoleWidth(in: size) / centerLabelNaturalWidth)
+    }
+
     @ViewBuilder
     private var centerLabel: some View {
         VStack(spacing: 3) {
@@ -494,7 +553,7 @@ struct SunburstView: View {
                 bigNumber(model.totalBytes, gradient: false)
                 HStack(spacing: 6) {
                     ProgressView().controlSize(.small)
-                    Text("扫描中 \(model.scanProgressText)")
+                    Text(L("扫描中 \(model.scanProgressText)"))
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                         .monospacedDigit()
@@ -504,11 +563,11 @@ struct SunburstView: View {
                 case .overview:
                     if model.selectedBytes > 0 {
                         bigNumber(model.selectedBytes, gradient: true)
-                        Text("已选待清理 · 共 \(Formatting.bytes(model.totalBytes))")
+                        Text(L("已选待清理 · 共 \(Formatting.bytes(model.totalBytes))"))
                             .font(.caption2).foregroundStyle(.secondary).monospacedDigit()
                     } else {
                         bigNumber(model.totalBytes, gradient: false)
-                        Text("点击扇区深入").font(.caption2).foregroundStyle(.tertiary)
+                        Text(L("点击扇区深入")).font(.caption2).foregroundStyle(.tertiary)
                     }
                 case .category(let category):
                     bigNumber(model.categoryBytes(category), gradient: false)
@@ -519,8 +578,6 @@ struct SunburstView: View {
                         Text(res.rule.name)
                             .font(.caption2)
                             .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                            .frame(maxWidth: 120)
                     }
                 }
             }
