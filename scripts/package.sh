@@ -26,7 +26,6 @@ ROOT="$PWD"
 
 APP_NAME="VibeCleaner"
 EXECUTABLE="VibeCleaner"
-RESOURCE_BUNDLE="VibeCleaner_VibeCleanerApp.bundle"   # SwiftPM 生成,名字 = 包名_目标名
 BUNDLE_ID="${BUNDLE_ID:-com.xsoul.VibeCleaner}"
 NOTARY_PROFILE="${NOTARY_PROFILE:-vibecleaner-notary}"
 VERSION="${VERSION:-1.0.0}"
@@ -78,10 +77,15 @@ rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 
 cp "$BIN_PATH/$EXECUTABLE" "$APP/Contents/MacOS/$EXECUTABLE"
-# Bundle.module 的查找顺序里第一项是 Bundle.main.resourceURL,所以放 Resources 下
-[ -d "$BIN_PATH/$RESOURCE_BUNDLE" ] \
-    || die "没找到资源包 $BIN_PATH/$RESOURCE_BUNDLE(Bundle.module 会 fatalError)"
-cp -R "$BIN_PATH/$RESOURCE_BUNDLE" "$APP/Contents/Resources/"
+# SwiftPM 给每个带资源的 target 各生成一个 包名_目标名.bundle,一个都不能漏,
+# 少拷任何一个,对应 target 的 Bundle.module 都会 fatalError 闪退。
+# Bundle.module 的查找顺序里第一项是 Bundle.main.resourceURL,所以放 Resources 下。
+RESOURCE_BUNDLES=("$BIN_PATH"/*.bundle)
+[ -d "${RESOURCE_BUNDLES[0]}" ] || die "在 $BIN_PATH 没找到任何资源包(Bundle.module 会 fatalError)"
+for b in "${RESOURCE_BUNDLES[@]}"; do
+    echo "资源包:$(basename "$b")"
+    cp -R "$b" "$APP/Contents/Resources/"
+done
 
 # 图标:优先现成的 icns,其次用 1024×1024 的 PNG 现生成一套
 ICON_ENTRY=""
@@ -112,6 +116,16 @@ cat > "$APP/Contents/Info.plist" <<PLIST
     <key>CFBundleIdentifier</key>            <string>$BUNDLE_ID</string>
     <key>CFBundlePackageType</key>           <string>APPL</string>
     <key>CFBundleInfoDictionaryVersion</key> <string>6.0</string>
+    <!-- 主 bundle 必须声明本地化集合。CFBundle 给嵌套资源 bundle
+         (VibeCleaner_*.bundle) 算语言搜索顺序时要看主 bundle 声明了哪些语言;
+         主 bundle 不声明的话,嵌套 bundle 会完全无视系统设置里的「单 App 语言」,
+         中文系统的用户会看到英文界面。实测确认过。 -->
+    <key>CFBundleDevelopmentRegion</key>     <string>zh-Hans</string>
+    <key>CFBundleLocalizations</key>
+    <array>
+        <string>zh-Hans</string>
+        <string>en</string>
+    </array>
     <key>CFBundleShortVersionString</key>    <string>$VERSION</string>
     <key>CFBundleVersion</key>               <string>$BUILD_NUMBER</string>
     <key>LSMinimumSystemVersion</key>        <string>$MIN_MACOS</string>
@@ -133,8 +147,10 @@ plutil -lint "$APP/Contents/Info.plist" >/dev/null || die "Info.plist 格式错�
 # --options runtime 打开 Hardened Runtime(公证的硬性要求),
 # --timestamp 打安全时间戳(证书过期后签名仍有效,同样是公证要求)。
 step "Developer ID 签名"
-codesign --force --options runtime --timestamp \
-    --sign "$SIGN_IDENTITY" "$APP/Contents/Resources/$RESOURCE_BUNDLE"
+for b in "$APP/Contents/Resources/"*.bundle; do
+    codesign --force --options runtime --timestamp \
+        --sign "$SIGN_IDENTITY" "$b"
+done
 codesign --force --options runtime --timestamp \
     --sign "$SIGN_IDENTITY" "$APP"
 
