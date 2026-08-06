@@ -15,6 +15,10 @@ enum BrandIcon {
         "tool.docker": "docker", "tool.electron": "electron",
         "tool.playwright": "playwright", "tool.puppeteer": "puppeteer",
         "tool.ollama": "ollama",
+        "tool.codex-worktrees": "git",
+        "code.claude-sessions": "claude", "code.codex-sessions": "codex",
+        "rt.chrome-cache": "chrome", "rt.arc-cache": "arc",
+        "rt.edge-cache": "edge", "rt.firefox-cache": "firefox",
     ]
 
     static func image(for rule: CleanRule) -> NSImage? {
@@ -62,6 +66,8 @@ extension ScanEntry {
     /// - 模拟器设备目录(含 device.plist)→ "iPhone 16 Pro · iOS 26.0"
     /// - DerivedData 式哈希后缀目录 → 去掉后缀("Seedex-crbmrq…" → "Seedex")
     var displayName: String {
+        // 合成条目(docker 占用分解)名字里带本地化文案,现取现拼
+        if let label { return label.text }
         // 只对模拟器相关路径尝试读 device.plist,避免几百个普通条目每次渲染都做文件 IO
         if url.path.contains("/CoreSimulator/") || url.path.contains("/XCTestDevices/")
             || url.path.contains("/Previews/"),
@@ -74,7 +80,13 @@ extension ScanEntry {
         }
         // OrbStack 未运行时只能看到整个虚拟磁盘镜像,提示用户如何细分
         if url.lastPathComponent == "data.img.raw" {
-            return "虚拟磁盘镜像 · 启动 OrbStack 后重扫可细分"
+            return L("虚拟磁盘镜像 · 启动 OrbStack 后重扫可细分")
+        }
+        // Codex 会话按月分目录 …/sessions/<年>/<月> → "2026-07"
+        if url.path.contains("/.codex/sessions/") {
+            let month = url.lastPathComponent
+            let year = url.deletingLastPathComponent().lastPathComponent
+            return "\(year)-\(month)"
         }
         let name = url.lastPathComponent
         if let dash = name.lastIndex(of: "-") {
@@ -120,7 +132,7 @@ struct RuleStyle {
         case .packageManager: return RuleStyle(symbol: "shippingbox.fill", color: .orange)
         case .tool: return RuleStyle(symbol: "wrench.and.screwdriver.fill", color: .purple)
         case .runtimeDownloads: return RuleStyle(symbol: "globe", color: .green)
-        case .worktrees: return RuleStyle(symbol: "arrow.triangle.branch", color: .teal)
+        case .code: return RuleStyle(symbol: "arrow.triangle.branch", color: .teal)
         case .system: return RuleStyle(symbol: "internaldrive.fill", color: .pink)
         }
     }
@@ -156,6 +168,8 @@ struct RuleStyle {
         "tool.orbstack": RuleStyle(symbol: "externaldrive.fill", color: .purple),
         "tool.ollama": RuleStyle(symbol: "cpu.fill", color: .indigo),
         "tool.codex-worktrees": RuleStyle(symbol: "arrow.triangle.branch", color: .teal),
+        "code.claude-sessions": RuleStyle(symbol: "text.bubble.fill", color: .orange),
+        "code.codex-sessions": RuleStyle(symbol: "clock.arrow.circlepath", color: .mint),
         "sys.tmp-folders": RuleStyle(symbol: "internaldrive.fill", color: .pink),
         "sys.downloads-installers": RuleStyle(symbol: "arrow.down.circle.fill", color: .cyan),
     ]

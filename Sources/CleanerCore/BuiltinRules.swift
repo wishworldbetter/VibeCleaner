@@ -4,7 +4,7 @@ import Foundation
 /// 其余整目录删除(相关工具会自动重建)。
 public enum BuiltinRules {
     public static let all: [CleanRule] =
-        xcode + packageManagers + tools + runtimeDownloads + worktrees + system
+        xcode + packageManagers + tools + runtimeDownloads + code + system
 
     // MARK: - Xcode 与模拟器
 
@@ -208,6 +208,37 @@ public enum BuiltinRules {
             paths: ["~/Library/Caches/electron"],
             safety: .safe,
             note: "Electron 预编译包缓存"),
+        // 日常浏览器的网页/代码缓存:Cookie 和登录态在 Application Support 下,不碰。
+        // Safari 故意不做:真缓存锁在沙盒容器里,读它要「完全磁盘访问」权限,
+        // 为几百 MB 不值得让 app 伸手要特权,Safari 菜单里自带清空缓存。
+        CleanRule(
+            id: "rt.chrome-cache",
+            name: "Chrome 缓存",
+            category: .runtimeDownloads,
+            paths: ["~/Library/Caches/Google/Chrome"],
+            safety: .safe,
+            note: "网页与代码缓存,删后自动重建,不含 Cookie/登录态;浏览器开着时个别文件可能占用失败,建议先退出"),
+        CleanRule(
+            id: "rt.arc-cache",
+            name: "Arc 缓存",
+            category: .runtimeDownloads,
+            paths: ["~/Library/Caches/Arc"],
+            safety: .safe,
+            note: "网页与代码缓存,删后自动重建,不含 Cookie/登录态;浏览器开着时个别文件可能占用失败,建议先退出"),
+        CleanRule(
+            id: "rt.edge-cache",
+            name: "Edge 缓存",
+            category: .runtimeDownloads,
+            paths: ["~/Library/Caches/Microsoft Edge"],
+            safety: .safe,
+            note: "网页与代码缓存,删后自动重建,不含 Cookie/登录态;浏览器开着时个别文件可能占用失败,建议先退出"),
+        CleanRule(
+            id: "rt.firefox-cache",
+            name: "Firefox 缓存",
+            category: .runtimeDownloads,
+            paths: ["~/Library/Caches/Firefox"],
+            safety: .safe,
+            note: "网页与代码缓存,删后自动重建,不含 Cookie/登录态;浏览器开着时个别文件可能占用失败,建议先退出"),
     ]
 
     // MARK: - 容器与虚拟机
@@ -240,18 +271,34 @@ public enum BuiltinRules {
             note: "本地大模型权重,按模型列出,点行尾垃圾桶单个删除(ollama rm)"),
     ]
 
-    // MARK: - Worktrees
+    // MARK: - Code
 
-    public static let worktrees: [CleanRule] = [
+    public static let code: [CleanRule] = [
         CleanRule(
             id: "tool.codex-worktrees",
             name: "Git Worktrees",
-            category: .worktrees,
+            category: .code,
             // 全量发现不按固定路径扫(worktree 可以建在任何地方),这里留空,
             // 详情页也就不显示那条会误导人的路径模式。
             paths: [],
             safety: .reportOnly,
             note: "从主仓派生的工作副本,按仓分组;删除走 git worktree remove,不动主仓"),
+        CleanRule(
+            id: "code.claude-sessions",
+            name: "Claude Code 会话记录",
+            category: .code,
+            // 条目由 ClaudeProjects.sessionEntries 按项目列出,只统计会话 jsonl:
+            // 同目录下的 memory/(跨会话记忆)体积小、价值高,不算也不删。
+            paths: [],
+            safety: .reportOnly,
+            note: "按项目列出的对话历史(resume 用);逐项删除只清会话文件,保留 memory/ 记忆。删后 worktree 扫描会少一路发现种子"),
+        CleanRule(
+            id: "code.codex-sessions",
+            name: "Codex 会话记录",
+            category: .code,
+            paths: ["~/.codex/sessions/*/*"],
+            safety: .caution,
+            note: "按月列出的 Codex 对话历史;删除后不能 resume 对应会话,resume 列表可能残留失效条目"),
     ]
 
     // MARK: - 系统与下载

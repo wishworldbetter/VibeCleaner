@@ -48,6 +48,14 @@ ICONS = {
     "playwright": ("logos:playwright", None),
     "puppeteer": ("simple-icons:puppeteer", "#ffffff"),
     "ollama": ("simple-icons:ollama", "#ffffff"),
+    "git": ("logos:git-icon", None),
+    "claude": ("logos:claude-icon", None),
+    # OpenAI 官方 logo 是纯黑,深空背景上看不见,走白色单色版
+    "codex": ("simple-icons:openai", "#ffffff"),
+    "chrome": ("logos:chrome", None),
+    "arc": ("simple-icons:arc", "#ffffff"),
+    "edge": ("logos:microsoft-edge", None),
+    "firefox": ("logos:firefox", None),
 }
 
 

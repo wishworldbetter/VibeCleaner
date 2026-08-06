@@ -2,8 +2,28 @@ import SwiftUI
 import AppKit
 import CleanerCore
 
-struct ContentView: View {
+/// 语言切换的宿主。
+///
+/// 换语言靠给内容视图换 identity 来整树重建(所有文案都是渲染时现取的)。
+/// model 必须持在重建范围之外——否则切一次语言就把扫描结果和勾选状态清空、
+/// 白扫一遍。
+struct RootView: View {
     @State private var model = AppModel()
+    @State private var language = Localization.language
+
+    var body: some View {
+        ContentView(model: model, language: $language)
+            // 取词由 L() 自己挑 bundle 完成;这里同步 env locale 是为了另外两件事:
+            // 日期/数字等格式化跟着走,以及给任何直接用 LocalizedStringKey 的
+            // SwiftUI 字面量兜底(那条路径不经过 L())。
+            .environment(\.locale, Locale(identifier: Localization.effectiveLanguage.rawValue))
+            .id(language)
+    }
+}
+
+struct ContentView: View {
+    let model: AppModel
+    @Binding var language: AppLanguage
     @State private var showCleanConfirm = false
 
     var body: some View {
@@ -23,19 +43,22 @@ struct ContentView: View {
         .safeAreaInset(edge: .bottom, spacing: 0) { bottomBar }
         .preferredColorScheme(.dark)
         .tint(.teal)
-        .task { model.scan() }
+        // 换语言会重建本视图,task 也跟着重跑一次——已经扫过就别再扫
+        .task { if model.results.isEmpty { model.scan() } }
         .frame(minWidth: 1080, minHeight: 680)
     }
 
     // MARK: - 顶栏(隐藏系统标题栏后的自定义栏)
 
     private var topBar: some View {
-        HStack(spacing: 12) {
+        // model 由 RootView 持有(见那里的注释),这里取 binding 用 @Bindable
+        @Bindable var model = model
+        return HStack(spacing: 12) {
             BrandMark(size: 26)
             VStack(alignment: .leading, spacing: 1) {
-                Text("VibeCleaner")
+                Text(verbatim: "VibeCleaner")
                     .font(.title3.weight(.bold))
-                Text("开发者缓存清理")
+                Text(L("开发者缓存清理"))
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -54,10 +77,22 @@ struct ContentView: View {
             .buttonStyle(.plain)
             .disabled(model.isBusy)
             .keyboardShortcut("r", modifiers: .command)
-            .help("重新扫描 (⌘R)")
+            .help(L("重新扫描 (⌘R)"))
 
             Menu {
-                Toggle("显示空项", isOn: $model.showEmptyRules)
+                Toggle(L("显示空项"), isOn: $model.showEmptyRules)
+                Divider()
+                Picker(L("语言"), selection: Binding(
+                    get: { language },
+                    set: {
+                        Localization.language = $0
+                        language = $0        // 触发整树重建,立刻换语言
+                    }
+                )) {
+                    ForEach(AppLanguage.allCases) { option in
+                        Text(option.displayName).tag(option)
+                    }
+                }
             } label: {
                 Image(systemName: "ellipsis")
                     .font(.system(size: 14, weight: .semibold))
@@ -92,7 +127,7 @@ struct ContentView: View {
             if let result = model.result(withID: id) {
                 RuleDetailPanel(result: result, model: model)
             } else {
-                ContentUnavailableView("该项已不存在", systemImage: "questionmark.folder")
+                ContentUnavailableView(L("该项已不存在"), systemImage: "questionmark.folder")
             }
         }
     }
@@ -105,7 +140,7 @@ struct ContentView: View {
                     Button {
                         withAnimation(.snappy) { model.route = .overview }
                     } label: {
-                        Label("全部分类", systemImage: "chevron.left")
+                        Label(L("全部分类"), systemImage: "chevron.left")
                             .font(.callout.weight(.medium))
                             .foregroundStyle(.secondary)
                     }
@@ -115,9 +150,9 @@ struct ContentView: View {
 
                 if groups.isEmpty && !model.isBusy {
                     ContentUnavailableView(
-                        "已经很干净了",
+                        L("已经很干净了"),
                         systemImage: "sparkles",
-                        description: Text("没有发现可清理的缓存;可在右上角选项里打开「显示空项」")
+                        description: Text(L("没有发现可清理的缓存;可在右上角选项里打开「显示空项」"))
                     )
                     .padding(.top, 80)
                 } else {
@@ -148,29 +183,44 @@ struct ContentView: View {
         .animation(.snappy, value: model.showEmptyRules)
     }
 
-    // MARK: - 底部悬浮清理胶囊
+    // MARK: - 底部状态 + 操作条
 
+    /// 磁盘余量是全局状态,「清理」是全局操作,住同一条通栏(类似访达底栏),
+    /// 任何页面都可见——之前磁盘卡钉在右栏底部,跟贴顶的列表隔着大半个面板的
+    /// 真空,一进分类/详情还会消失。左边是现状(剩余多少),右边是决定
+    /// (勾了多少、清完剩多少),完整分解收进悬停弹层。
     private var bottomBar: some View {
         HStack(spacing: 14) {
-            if let summary = model.lastSummary {
-                Label(summary, systemImage: "checkmark.circle.fill")
-                    .font(.callout)
-                    .foregroundStyle(.green)
-                    .lineLimit(1)
+            if let disk = model.diskSpace {
+                DiskStatusSegment(
+                    disk: disk,
+                    cleanable: model.directlyCleanableBytes,
+                    reportOnly: model.reportOnlyBytes)
+                .layoutPriority(1)
             }
 
-            Spacer(minLength: 0)
+            if let summary = model.lastSummary {
+                Label(summary.text, systemImage: "checkmark.circle.fill")
+                    .font(.callout)
+                    .foregroundStyle(.green)
+                    .lineLimit(1)   // 空间不够先截它,状态和按钮不让步
+            }
 
-            Text("已选 \(model.selectedEntryCount) 项")
+            Spacer(minLength: 24)
+
+            Text(selectionStatus)
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .monospacedDigit()
+                .lineLimit(1)
+                .layoutPriority(1)
 
             Button {
                 showCleanConfirm = true
             } label: {
                 Label(
-                    model.selectedBytes > 0 ? "清理 \(Formatting.bytes(model.selectedBytes))" : "清理",
+                    model.selectedBytes > 0
+                        ? L("清理 \(Formatting.bytes(model.selectedBytes))") : L("清理"),
                     systemImage: "sparkles"
                 )
                 .font(.headline)
@@ -190,23 +240,35 @@ struct ContentView: View {
             .keyboardShortcut(.defaultAction)
             .disabled(model.isBusy || model.selectedBytes == 0)
             .confirmationDialog(
-                "清理选中的 \(model.selectedEntryCount) 项,共 \(Formatting.bytes(model.selectedBytes))?",
+                L("清理选中的 \(model.selectedEntryCount) 项,共 \(Formatting.bytes(model.selectedBytes))?"),
                 isPresented: $showCleanConfirm
             ) {
-                Button("移到废纸篓") { model.clean(method: .trash) }
-                Button("直接删除(立即释放空间)", role: .destructive) { model.clean(method: .delete) }
-                Button("取消", role: .cancel) {}
+                Button(L("移到废纸篓")) { model.clean(method: .trash) }
+                Button(L("直接删除(立即释放空间)"), role: .destructive) { model.clean(method: .delete) }
+                Button(L("取消"), role: .cancel) {}
             } message: {
-                Text("标记为「安全」的缓存删除后会由对应工具自动重建。")
+                Text(L("标记为「安全」的缓存删除后会由对应工具自动重建。"))
             }
         }
         .padding(.horizontal, 18)
         .padding(.vertical, 10)
         .background(.ultraThinMaterial, in: Capsule())
         .overlay(Capsule().stroke(Theme.cardStroke))
-        .fixedSize()
-        .frame(maxWidth: .infinity)
+        // 封个最大宽度居中:通栏在宽窗口下会拉满整个底边,中间一大段空,
+        // 两头顶到角落。960 够左右两组内容各自呼吸,窗口再宽只多留白。
+        .frame(maxWidth: 960)
+        .padding(.horizontal, 28)
         .padding(.bottom, 16)
+    }
+
+    /// 勾了东西就把「已选」换算成清理后的剩余空间——和左边磁盘段的
+    /// 「剩余 X」构成 现在 → 清理后;按实际勾选量算,不是按全部可清理。
+    private var selectionStatus: String {
+        guard model.selectedBytes > 0, let disk = model.diskSpace else {
+            return L("已选 \(model.selectedEntryCount) 项")
+        }
+        let after = min(disk.available + model.selectedBytes, disk.total)
+        return L("已选 \(model.selectedEntryCount) 项 · 清理后剩余 \(Formatting.bytes(after))")
     }
 }
 
@@ -256,7 +318,7 @@ private struct RuleCard: View {
                 }
                 .buttonStyle(.borderless)
                 .disabled(!selectable)
-                .help(selectable ? "勾选/取消整组" : "")
+                .help(selectable ? L("勾选/取消整组") : "")
 
                 Image(systemName: "chevron.right")
                     .font(.caption.weight(.semibold))
@@ -267,12 +329,13 @@ private struct RuleCard: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        // 与分组标题行同款:平时无底,悬停浮出;整屏卡片会显得块块相逼
         .background(
             RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(hovering ? Theme.cardHover : Theme.card))
+                .fill(hovering ? Theme.card : .clear))
         .overlay(
             RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .stroke(selection != .none ? style.color.opacity(0.45) : Theme.cardStroke))
+                .stroke(selection != .none ? style.color.opacity(0.45) : .clear))
         .onHover { hovering = $0 }
     }
 
@@ -303,6 +366,141 @@ private struct RuleCard: View {
     }
 }
 
+// MARK: - 磁盘状态(底部条左段 + 悬停分解弹层)
+
+/// 扫描量按磁盘已用截断后的四段:其他已用 → 需专用操作 → 可清理 → 剩余。
+/// 扫到的量不该超过已用空间,真超了(口径差异)就按已用截断,免得画出负数段。
+private struct DiskBreakdown {
+    let disk: DiskSpace
+    let cleanable: Int64
+    let reportOnly: Int64
+    let otherUsed: Int64
+
+    init(disk: DiskSpace, cleanable: Int64, reportOnly: Int64) {
+        self.disk = disk
+        self.cleanable = min(cleanable, disk.used)
+        self.reportOnly = min(reportOnly, disk.used - self.cleanable)
+        self.otherUsed = disk.used - self.cleanable - self.reportOnly
+    }
+
+    var afterClean: Int64 { disk.available + cleanable }
+}
+
+/// 四段占比条:底部条里 6pt,分解弹层里 8pt。
+private struct DiskSegmentedBar: View {
+    let breakdown: DiskBreakdown
+    var height: CGFloat = 8
+
+    var body: some View {
+        GeometryReader { geo in
+            HStack(spacing: 1) {
+                segment(breakdown.otherUsed, geo.size.width, AnyShapeStyle(Color.white.opacity(0.14)))
+                segment(breakdown.reportOnly, geo.size.width, AnyShapeStyle(Color.orange.opacity(0.55)))
+                segment(breakdown.cleanable, geo.size.width, AnyShapeStyle(Theme.accentGradient))
+                segment(breakdown.disk.available, geo.size.width, AnyShapeStyle(Color.white.opacity(0.05)))
+            }
+            .clipShape(Capsule())
+        }
+        .frame(height: height)
+    }
+
+    private func segment(_ bytes: Int64, _ width: CGFloat, _ style: AnyShapeStyle) -> some View {
+        Rectangle()
+            .fill(style)
+            .frame(width: max(0, width * CGFloat(bytes) / CGFloat(max(breakdown.disk.total, 1))))
+    }
+}
+
+/// 底部条左段:卷名 + 迷你四段条 + 剩余量,悬停弹出完整分解。
+private struct DiskStatusSegment: View {
+    let disk: DiskSpace
+    let cleanable: Int64
+    let reportOnly: Int64
+
+    @State private var hovering = false
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "internaldrive")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            Text(disk.volumeName)
+                .font(.callout.weight(.medium))
+                .lineLimit(1)
+            DiskSegmentedBar(
+                breakdown: DiskBreakdown(disk: disk, cleanable: cleanable, reportOnly: reportOnly),
+                height: 6)
+                .frame(width: 150)
+            Text(L("剩余 \(Formatting.bytes(disk.available))"))
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .monospacedDigit()
+        }
+        .contentShape(Rectangle())
+        .onHover { hovering = $0 }
+        .popover(isPresented: $hovering, arrowEdge: .top) {
+            DiskBar(disk: disk, cleanable: cleanable, reportOnly: reportOnly)
+                .frame(width: 340)
+        }
+    }
+}
+
+/// 完整分解(悬停弹层):把「可清理 97 GB」放回「盘只剩 44 GB」的背景里。
+///
+/// 条形从左到右:其他已用 → 需专用操作 → 可清理 → 剩余。后两段单独着色,
+/// 因为点一下「清理」只能拿走「可清理」那一段——总量的六成得逐个进详情页
+/// 用专用命令处理(docker prune / simctl delete / worktree remove ...),
+/// 合在一起报就是夸大。
+private struct DiskBar: View {
+    let disk: DiskSpace
+    let cleanable: Int64
+    let reportOnly: Int64
+
+    var body: some View {
+        let b = DiskBreakdown(disk: disk, cleanable: cleanable, reportOnly: reportOnly)
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Image(systemName: "internaldrive")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Text(disk.volumeName)
+                    .font(.subheadline.weight(.medium))
+                Spacer()
+                Text(L("剩余 \(Formatting.bytes(disk.available)) / \(Formatting.bytes(disk.total))"))
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .monospacedDigit()
+                    .help(L("「剩余」与访达一致,含系统的可清除空间"))
+            }
+
+            DiskSegmentedBar(breakdown: b)
+
+            HStack(spacing: 12) {
+                legend(Theme.accentGradient, L("可清理"), b.cleanable)
+                legend(Color.orange.opacity(0.55), L("需专用操作"), b.reportOnly)
+                Spacer()
+            }
+
+            if b.cleanable > 0 {
+                Text(L("清掉可清理的 \(Formatting.bytes(b.cleanable)) 后,剩余空间到 \(Formatting.bytes(b.afterClean))"))
+                    .font(.caption)
+                    .foregroundStyle(.tertiary)
+            }
+        }
+        .padding(14)
+    }
+
+    private func legend(_ style: some ShapeStyle, _ label: String, _ bytes: Int64) -> some View {
+        HStack(spacing: 5) {
+            Capsule().fill(style).frame(width: 10, height: 5)
+            Text("\(label) \(Formatting.bytes(bytes))")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .monospacedDigit()
+        }
+    }
+}
+
 // MARK: - 分组标题(可展开收起)
 
 /// 所有分组统一一种交互:点标题展开/收起,点规则进详情。
@@ -322,15 +520,17 @@ private struct GroupHeader: View {
             model.toggleExpansion(category)
         } label: {
             HStack(spacing: 10) {
+                // 圆点 = 该分类在旭日图总览环上的真实扇区色(DaisyDisk 式图例):
+                // 列表顺序就是环上角度顺序,色相沿列表自然递进
                 Circle()
-                    .fill(Theme.categoryColor(category))
+                    .fill(SunburstPalette.categoryColor(category, groups: model.visibleGroups))
                     .frame(width: 8, height: 8)
 
                 Text(category.displayName)
                     // 14pt 没有对应的系统文字样式(title3=15 / body=13),只能写死
                     .font(.system(size: 14))
 
-                Text("\(group.results.count) 项")
+                Text(L("\(group.results.count) 项"))
                     .font(.subheadline)
                     .foregroundStyle(.tertiary)
                     .monospacedDigit()
@@ -370,6 +570,8 @@ private struct RuleDetailPanel: View {
     @State private var confirmVolumePrune = false
     @State private var pendingDelete: DockerItem?
     @State private var pendingModelDelete: ScanEntry?
+    @State private var pendingSessionDelete: ScanEntry?
+    @State private var entriesExpanded = false
     @State private var pendingWorktreeDelete: WorktreeInfo?
     @State private var imagesExpanded = true
     @State private var containersExpanded = false
@@ -393,6 +595,7 @@ private struct RuleDetailPanel: View {
 
     var body: some View {
         ScrollView(showsIndicators: false) {
+            ScrollViewReader { proxy in
             VStack(alignment: .leading, spacing: 16) {
                 backRow
                 header
@@ -404,6 +607,7 @@ private struct RuleDetailPanel: View {
                 } else if rule.safety == .reportOnly && !hasDockerBreakdown
                             && rule.id != "tool.ollama"
                             && rule.id != "tool.codex-worktrees"
+                            && rule.id != "code.claude-sessions"
                             && MaintenanceCommands.command(for: rule.id) == nil {
                     reportOnlyBox
                 }
@@ -418,35 +622,41 @@ private struct RuleDetailPanel: View {
                     dockerActionsCard
 
                     if let inventory = model.dockerInventory {
-                        inventorySection("镜像", items: inventory.images, expanded: $imagesExpanded)
-                        inventorySection("容器", items: inventory.containers, expanded: $containersExpanded)
-                        inventorySection("数据卷", items: inventory.volumes, expanded: $volumesExpanded)
+                        inventorySection(L("镜像"), items: inventory.images, expanded: $imagesExpanded)
+                        inventorySection(L("容器"), items: inventory.containers, expanded: $containersExpanded)
+                        inventorySection(L("数据卷"), items: inventory.volumes, expanded: $volumesExpanded)
                     } else if model.isLoadingInventory {
                         HStack(spacing: 8) {
                             ProgressView().controlSize(.small)
-                            Text("正在读取镜像/容器/数据卷清单…")
+                            Text(L("正在读取镜像/容器/数据卷清单…"))
                                 .foregroundStyle(.secondary)
                         }
                         .padding(.top, 8)
                     }
                 } else if result.entries.isEmpty {
                     ContentUnavailableView(
-                        "此项没有缓存",
+                        L("此项没有缓存"),
                         systemImage: "sparkles",
-                        description: Text("目录不存在或已被清理")
+                        description: Text(L("目录不存在或已被清理"))
                     )
                     .padding(.top, 40)
                 } else {
                     if rule.safety != .reportOnly {
                         selectionBar
                     }
-                    entriesCard
+                    entriesCard(proxy: proxy)
+                }
+
+                if isSessionRule && !result.entries.isEmpty {
+                    topSessionsCard
                 }
             }
             .padding(.vertical, 6)
             .padding(.bottom, 16)
+            }
         }
         .task(id: rule.id) {
+            entriesExpanded = false
             // docker system df 要好几秒,扫描时不跑;进这一页才拉分解和清单
             if rule.id == "tool.orbstack" {
                 model.refineOrbStackIfNeeded()
@@ -457,25 +667,28 @@ private struct RuleDetailPanel: View {
             if rule.id == "tool.codex-worktrees" {
                 model.loadWorktrees()
             }
+            if isSessionRule {
+                model.loadTopSessions(for: rule.id)
+            }
         }
         .confirmationDialog(
-            "删除 \(pendingDelete?.name ?? "")?",
+            L("删除 \(pendingDelete?.name ?? "")?"),
             isPresented: Binding(
                 get: { pendingDelete != nil },
                 set: { if !$0 { pendingDelete = nil } }
             )
         ) {
-            Button("删除", role: .destructive) {
+            Button(L("删除"), role: .destructive) {
                 if let item = pendingDelete {
                     model.deleteDockerItem(item)
                 }
                 pendingDelete = nil
             }
-            Button("取消", role: .cancel) { pendingDelete = nil }
+            Button(L("取消"), role: .cancel) { pendingDelete = nil }
         } message: {
             Text(pendingDelete?.kind == .volume
-                ? "数据卷内的数据将永久丢失,无法恢复。"
-                : "正在被使用的资源 docker 会拒绝删除并提示失败。")
+                ? L("数据卷内的数据将永久丢失,无法恢复。")
+                : L("正在被使用的资源 docker 会拒绝删除并提示失败。"))
         }
     }
 
@@ -523,7 +736,7 @@ private struct RuleDetailPanel: View {
                         result.totalSize > 0
                             ? AnyShapeStyle(Theme.accentGradient)
                             : AnyShapeStyle(.tertiary))
-                Text("\(result.entries.count) 项")
+                Text(L("\(result.entries.count) 项"))
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -532,14 +745,14 @@ private struct RuleDetailPanel: View {
 
     private var selectionBar: some View {
         HStack {
-            Button(selection == .all ? "取消全选" : "全选") {
+            Button(selection == .all ? L("取消全选") : L("全选")) {
                 model.toggleRule(result)
             }
             .disabled(result.totalSize == 0)
 
             Spacer()
 
-            Text("已选 \(selectedCount)/\(result.entries.count) 项 · \(Formatting.bytes(selectedBytes))")
+            Text(L("已选 \(selectedCount)/\(result.entries.count) 项 · \(Formatting.bytes(selectedBytes))"))
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .monospacedDigit()
@@ -549,7 +762,7 @@ private struct RuleDetailPanel: View {
     /// Docker 深度清理:直接在 App 内执行 prune。
     private var dockerActionsCard: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("深度清理")
+            Text(L("深度清理"))
                 .font(.headline)
                 .padding(.horizontal, 4)
 
@@ -581,7 +794,7 @@ private struct RuleDetailPanel: View {
                         if model.pruningTarget == target {
                             ProgressView().controlSize(.small)
                         } else {
-                            Button("清理") {
+                            Button(L("清理")) {
                                 if target.isDestructive {
                                     confirmVolumePrune = true
                                 } else {
@@ -606,21 +819,25 @@ private struct RuleDetailPanel: View {
                     .stroke(Theme.cardStroke))
         }
         .confirmationDialog(
-            "删除所有未被容器挂载的数据卷?",
+            L("删除所有未被容器挂载的数据卷?"),
             isPresented: $confirmVolumePrune
         ) {
-            Button("删除未使用数据卷", role: .destructive) { model.prune(.volumes) }
-            Button("取消", role: .cancel) {}
+            Button(L("删除未使用数据卷"), role: .destructive) { model.prune(.volumes) }
+            Button(L("取消"), role: .cancel) {}
         } message: {
-            Text("数据卷里可能保存着数据库等重要数据,删除后无法恢复。")
+            Text(L("数据卷里可能保存着数据库等重要数据,删除后无法恢复。"))
         }
     }
 
+    /// 这一清理项在 df 分解里报的「可回收 X」。以前是按名字前缀 + 切串取的,
+    /// 名字一翻译就对不上;现在直接读结构化 label。
     private func reclaimHint(for target: DockerPruneTarget) -> String? {
-        guard let entry = result.entries.first(where: {
-            $0.displayName.hasPrefix(target.entryLabelPrefix)
-        }), let range = entry.displayName.range(of: "可回收 ") else { return nil }
-        return String(entry.displayName[range.lowerBound...])
+        for entry in result.entries {
+            guard case .dockerUsage(let kind, _, let reclaimable) = entry.label,
+                  kind == target.usageKind, let reclaimable else { continue }
+            return L("可回收 \(reclaimable)")
+        }
+        return nil
     }
 
     private func inventorySection(
@@ -639,7 +856,7 @@ private struct RuleDetailPanel: View {
                         .rotationEffect(expanded.wrappedValue ? .degrees(90) : .zero)
                     Text(title).font(.headline)
                     Spacer()
-                    Text("\(items.count) 个 · \(Formatting.bytes(total))")
+                    Text(L("\(items.count) 个 · \(Formatting.bytes(total))"))
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                         .monospacedDigit()
@@ -684,7 +901,7 @@ private struct RuleDetailPanel: View {
                         }
                         .buttonStyle(.borderless)
                         .disabled(model.pruningTarget != nil)
-                        .help("删除 \(item.name)")
+                        .help(L("删除 \(item.name)"))
                     }
                     .padding(.vertical, 6)
                     if item.id != items.last?.id {
@@ -695,21 +912,124 @@ private struct RuleDetailPanel: View {
             .padding(.top, 4)
     }
 
+    private var isSessionRule: Bool {
+        rule.id == "code.claude-sessions" || rule.id == "code.codex-sessions"
+    }
+
+    /// 最大的会话 Top 10:会话规则的二级视角(单份 jsonl 粒度),逐份删。
+    private var topSessionsCard: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 8) {
+                Text(L("最大的会话")).font(.headline)
+                Spacer()
+                if model.isLoadingTopSessions {
+                    ProgressView().controlSize(.small)
+                }
+            }
+
+            if let sessions = model.topSessions, !sessions.isEmpty {
+                VStack(spacing: 0) {
+                    ForEach(sessions) { entry in
+                        TopSessionRow(entry: entry) {
+                            pendingSessionDelete = entry
+                        }
+                        if entry.id != sessions.last?.id {
+                            Divider()
+                        }
+                    }
+                }
+                .padding(.top, 8)
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .background(Theme.card)
+        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .stroke(Theme.cardStroke))
+        .confirmationDialog(
+            L("删除 \(pendingSessionDelete?.displayName ?? "")?"),
+            isPresented: Binding(
+                get: { pendingSessionDelete != nil },
+                set: { if !$0 { pendingSessionDelete = nil } }
+            )
+        ) {
+            Button(L("删除"), role: .destructive) {
+                if let entry = pendingSessionDelete {
+                    model.deleteSessionFile(entry, ruleID: rule.id)
+                }
+                pendingSessionDelete = nil
+            }
+            Button(L("取消"), role: .cancel) { pendingSessionDelete = nil }
+        } message: {
+            Text(L("将该会话文件移到废纸篓;之后无法在对应工具里 resume 这份对话。"))
+        }
+    }
+
+    /// 「最大的会话」单行:悬停浮现 Finder 放大镜,垃圾桶删单份。
+    private struct TopSessionRow: View {
+        let entry: ScanEntry
+        let onDelete: () -> Void
+
+        @State private var hovering = false
+
+        var body: some View {
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(entry.displayName).lineLimit(1)
+                    Text(entry.url.lastPathComponent)
+                        .font(.caption)
+                        .foregroundStyle(.tertiary)
+                        .lineLimit(1)
+                }
+                .help(entry.url.path)
+
+                Spacer(minLength: 12)
+
+                Button {
+                    NSWorkspace.shared.activateFileViewerSelecting([entry.url])
+                } label: {
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.borderless)
+                .help(L("在 Finder 中显示"))
+                .opacity(hovering ? 1 : 0)
+
+                Text(Formatting.bytes(entry.size))
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+
+                Button(action: onDelete) {
+                    Image(systemName: "trash")
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.borderless)
+                .help(L("删除 \(entry.displayName)"))
+            }
+            .padding(.vertical, 6)
+            .contentShape(Rectangle())
+            .onHover { hovering = $0 }
+        }
+    }
+
     /// Codex worktree 清单:未提交/未推送状态来自 worktree 本地 git,删除走 git worktree remove。
     @ViewBuilder
     private var worktreeSection: some View {
         if model.isLoadingWorktrees && model.worktrees == nil {
             HStack(spacing: 8) {
                 ProgressView().controlSize(.small)
-                Text("正在检查各 worktree 的 git 状态…")
+                Text(L("正在检查各 worktree 的 git 状态…"))
                     .foregroundStyle(.secondary)
             }
             .padding(.top, 8)
         } else if let list = model.worktrees {
             if list.isEmpty {
                 ContentUnavailableView(
-                    "没有派生 worktree", systemImage: "sparkles",
-                    description: Text("会话库里的主仓都没有登记 worktree"))
+                    L("没有派生 worktree"), systemImage: "sparkles",
+                    description: Text(L("会话库里的主仓都没有登记 worktree")))
                     .padding(.top, 40)
             } else {
                 // 树形:主仓为 base,其派生 worktree 缩进列出
@@ -720,20 +1040,21 @@ private struct RuleDetailPanel: View {
                     }
                 }
                 .confirmationDialog(
-                    "删除 worktree \(pendingWorktreeDelete?.repoName ?? "")?",
+                    L("删除 worktree \(pendingWorktreeDelete?.repoName ?? "")?"),
                     isPresented: Binding(
                         get: { pendingWorktreeDelete != nil },
                         set: { if !$0 { pendingWorktreeDelete = nil } }
                     )
                 ) {
-                    Button(pendingWorktreeDelete?.isRisky == true ? "强制删除(丢弃未保存工作)" : "删除",
+                    Button(pendingWorktreeDelete?.isRisky == true
+                            ? L("强制删除(丢弃未保存工作)") : L("删除"),
                            role: .destructive) {
                         if let info = pendingWorktreeDelete {
                             model.removeWorktree(info)
                         }
                         pendingWorktreeDelete = nil
                     }
-                    Button("取消", role: .cancel) { pendingWorktreeDelete = nil }
+                    Button(L("取消"), role: .cancel) { pendingWorktreeDelete = nil }
                 } message: {
                     if let info = pendingWorktreeDelete {
                         Text(worktreeDeleteWarning(info))
@@ -769,7 +1090,7 @@ private struct RuleDetailPanel: View {
                     .foregroundStyle(.tertiary)
                     .lineLimit(1)
                 Spacer()
-                Text("\(items.count) 个 · \(Formatting.bytes(total))")
+                Text(L("\(items.count) 个 · \(Formatting.bytes(total))"))
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .monospacedDigit()
@@ -778,7 +1099,7 @@ private struct RuleDetailPanel: View {
             .padding(.vertical, 10)
             .contentShape(Rectangle())
             .contextMenu {
-                Button("在 Finder 中显示主仓") {
+                Button(L("在 Finder 中显示主仓")) {
                     NSWorkspace.shared.activateFileViewerSelecting(
                         [URL(fileURLWithPath: repoPath)])
                 }
@@ -807,31 +1128,31 @@ private struct RuleDetailPanel: View {
                 HStack(spacing: 6) {
                     Text(info.repoName).fontWeight(.medium)
                     // 徽章只回答一件事:删了会丢什么
-                    Text(info.branch ?? "无分支")
+                    Text(info.branch ?? L("无分支"))
                         .font(.caption2)
                         .padding(.horizontal, 5).padding(.vertical, 1.5)
                         .background(Color.white.opacity(0.08), in: Capsule())
                         .foregroundStyle(info.branch == nil ? .orange : .secondary)
                         .help(info.branch == nil
-                              ? "游离检出:HEAD 直接指着某个提交,没有分支拴着它"
-                              : "分支 \(info.branch!) 不会被删除,它上面的提交都还在")
+                              ? L("游离检出:HEAD 直接指着某个提交,没有分支拴着它")
+                              : L("分支 \(info.branch!) 不会被删除,它上面的提交都还在"))
                     if info.dirtyFiles > 0 {
-                        worktreeBadge("\(info.dirtyFiles) 个改动没提交", .orange)
-                            .help("这些文件改了还没 commit,删掉 worktree 就没了")
+                        worktreeBadge(L("\(info.dirtyFiles) 个改动没提交"), .orange)
+                            .help(L("这些文件改了还没 commit,删掉 worktree 就没了"))
                     }
                     if info.orphanCommits > 0 {
-                        worktreeBadge("\(info.orphanCommits) 个提交只在这里", .orange)
-                            .help("这些提交不在任何分支和远端上,删掉之后没有任何东西指向它们,找不回来")
+                        worktreeBadge(L("\(info.orphanCommits) 个提交只在这里"), .orange)
+                            .help(L("这些提交不在任何分支和远端上,删掉之后没有任何东西指向它们,找不回来"))
                     }
                     if !info.isRisky {
-                        worktreeBadge("可安全删除", .green)
-                            .help("没有没提交的改动,提交也都在分支上——分支不会被删,所以什么都不会丢")
+                        worktreeBadge(L("可安全删除"), .green)
+                            .help(L("没有没提交的改动,提交也都在分支上——分支不会被删,所以什么都不会丢"))
                     }
                     if let modified = info.lastModified {
                         Text(Formatting.age(since: modified))
                             .font(.caption2)
                             .foregroundStyle(.tertiary)
-                            .help("最后一次有文件改动的时间")
+                            .help(L("最后一次有文件改动的时间"))
                     }
                 }
                 Text(abbreviatePath(info.path.path))
@@ -851,10 +1172,10 @@ private struct RuleDetailPanel: View {
                     .foregroundStyle(.secondary)
             }
             .buttonStyle(.borderless)
-            .help("在 Finder 中显示")
+            .help(L("在 Finder 中显示"))
 
             // 尺寸还在算:留个占位,别显示 0 B 骗人
-            Text(info.size.map(Formatting.bytes) ?? "计算中…")
+            Text(info.size.map(Formatting.bytes) ?? L("计算中…"))
                 .monospacedDigit()
                 .foregroundStyle(info.size == nil ? .tertiary : .secondary)
 
@@ -876,7 +1197,7 @@ private struct RuleDetailPanel: View {
         .padding(.vertical, 9)
         .contentShape(Rectangle())   // 整行可命中,右键任意位置都能出菜单
         .contextMenu {
-            Button("在 Finder 中显示") {
+            Button(L("在 Finder 中显示")) {
                 NSWorkspace.shared.activateFileViewerSelecting([info.path])
             }
         }
@@ -885,18 +1206,18 @@ private struct RuleDetailPanel: View {
     /// 删除确认里的话:直接说会丢什么,不提 git 术语。
     private func worktreeDeleteWarning(_ info: WorktreeInfo) -> String {
         guard info.isRisky else {
-            return "没有没提交的改动,提交也都在分支上。删掉这个工作副本不会丢任何东西——分支本身不会被删。"
+            return L("没有没提交的改动,提交也都在分支上。删掉这个工作副本不会丢任何东西——分支本身不会被删。")
         }
         var losses: [String] = []
         if info.dirtyFiles > 0 {
-            losses.append("\(info.dirtyFiles) 个改了还没提交的文件")
+            losses.append(L("\(info.dirtyFiles) 个改了还没提交的文件"))
         }
         if info.orphanCommits > 0 {
-            losses.append("\(info.orphanCommits) 个只存在于这里的提交(不在任何分支上)")
+            losses.append(L("\(info.orphanCommits) 个只存在于这里的提交(不在任何分支上)"))
         }
-        var text = "删掉之后这些东西找不回来:" + losses.joined(separator: "、") + "。"
+        var text = L("删掉之后这些东西找不回来:\(losses.joined(separator: L("、")))。")
         if !info.hasRemote {
-            text += "\n这个仓库没有配远端,也就没有别处的备份。"
+            text += L("\n这个仓库没有配远端,也就没有别处的备份。")
         }
         return text
     }
@@ -929,10 +1250,10 @@ private struct RuleDetailPanel: View {
             if model.runningCommandRuleID == command.id {
                 HStack(spacing: 6) {
                     ProgressView().controlSize(.small)
-                    Text("执行中…").font(.caption).foregroundStyle(.secondary)
+                    Text(L("执行中…")).font(.caption).foregroundStyle(.secondary)
                 }
             } else {
-                Button("运行") { model.runMaintenance(command) }
+                Button(L("运行")) { model.runMaintenance(command) }
                     .disabled(model.isBusy || model.runningCommandRuleID != nil)
             }
         }
@@ -951,9 +1272,9 @@ private struct RuleDetailPanel: View {
         HStack(spacing: 10) {
             ProgressView().controlSize(.small)
             VStack(alignment: .leading, spacing: 2) {
-                Text("正在读取 Docker 占用分解…")
+                Text(L("正在读取 Docker 占用分解…"))
                     .fontWeight(.medium)
-                Text("docker system df 需要几秒,镜像/容器/数据卷越多越慢")
+                Text(L("docker system df 需要几秒,镜像/容器/数据卷越多越慢"))
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -968,9 +1289,9 @@ private struct RuleDetailPanel: View {
             Image(systemName: "moon.zzz.fill")
                 .foregroundStyle(.orange)
             VStack(alignment: .leading, spacing: 2) {
-                Text("OrbStack 未在运行")
+                Text(L("OrbStack 未在运行"))
                     .fontWeight(.medium)
-                Text("虚拟磁盘是 Linux 文件系统镜像,macOS 无法直接解析内部构成;启动后会自动细分并可执行清理")
+                Text(L("虚拟磁盘是 Linux 文件系统镜像,macOS 无法直接解析内部构成;启动后会自动细分并可执行清理"))
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -978,10 +1299,10 @@ private struct RuleDetailPanel: View {
             if model.isStartingOrbStack {
                 HStack(spacing: 6) {
                     ProgressView().controlSize(.small)
-                    Text("启动中…").font(.caption).foregroundStyle(.secondary)
+                    Text(L("启动中…")).font(.caption).foregroundStyle(.secondary)
                 }
             } else {
-                Button("启动 OrbStack") { model.startOrbStack() }
+                Button(L("启动 OrbStack")) { model.startOrbStack() }
             }
         }
         .padding(12)
@@ -993,7 +1314,7 @@ private struct RuleDetailPanel: View {
             Image(systemName: "info.circle.fill")
                 .foregroundStyle(.blue)
             VStack(alignment: .leading, spacing: 2) {
-                Text("此项只统计大小,不直接删除")
+                Text(L("此项只统计大小,不直接删除"))
                     .fontWeight(.medium)
                 Text(rule.note)
                     .font(.callout)
@@ -1005,7 +1326,7 @@ private struct RuleDetailPanel: View {
                     NSPasteboard.general.clearContents()
                     NSPasteboard.general.setString(command, forType: .string)
                 } label: {
-                    Label("复制命令", systemImage: "doc.on.doc")
+                    Label(L("复制命令"), systemImage: "doc.on.doc")
                 }
             }
         }
@@ -1020,17 +1341,27 @@ private struct RuleDetailPanel: View {
 
     /// 仅系统临时文件(几百个匿名小缓存目录)只展示大头(≥100 MB);
     /// 其他规则(如下载安装包)条目各有意义,全部列出。
-    private var displayedEntries: [ScanEntry] {
+    private var visibleEntries: [ScanEntry] {
         guard rule.id == "sys.tmp-folders", result.entries.count > 60 else { return result.entries }
         return result.entries.filter { $0.size >= 100 * 1024 * 1024 }
     }
 
-    private var entriesCard: some View {
-        let displayed = displayedEntries
-        let hiddenCount = result.entries.count - displayed.count
-        let hiddenBytes = result.totalSize - displayed.reduce(Int64(0)) { $0 + $1.size }
+    /// 条目已按大小降序,长清单默认只给前 10 条(超过 15 才折叠,
+    /// 免得出现「展开其余 2 项」这种小家子气),尾行点击展开/收起。
+    private static let collapseThreshold = 15
+    private static let collapsedVisible = 10
+    private static let entriesCardTopID = "entries-card-top"
 
-        return LazyVStack(spacing: 0) {
+    private func entriesCard(proxy: ScrollViewProxy) -> some View {
+        let visible = visibleEntries
+        let collapsed = !entriesExpanded && visible.count > Self.collapseThreshold
+        let displayed = collapsed ? Array(visible.prefix(Self.collapsedVisible)) : visible
+        let filteredCount = result.entries.count - visible.count
+        let filteredBytes = result.totalSize - visible.reduce(Int64(0)) { $0 + $1.size }
+
+        // 不用 LazyVStack:惰性布局在「深处收起、行数骤减」时会跟滚动偏移打架,
+        // 整卡渲染成空白。这卡默认只有 10 行、展开也就几十上百行,不值得惰性。
+        return VStack(spacing: 0) {
             ForEach(displayed) { entry in
                 DetailEntryRow(
                     entry: entry,
@@ -1043,9 +1374,51 @@ private struct RuleDetailPanel: View {
                     Divider().padding(.leading, 44)
                 }
             }
-            if hiddenCount > 0 {
+            if collapsed {
+                let restBytes = visible.dropFirst(Self.collapsedVisible)
+                    .reduce(Int64(0)) { $0 + $1.size }
                 Divider().padding(.leading, 44)
-                Text("其余 \(hiddenCount) 项共 \(Formatting.bytes(hiddenBytes))(单个 < 100 MB),可用上方「全选」整组勾选")
+                Button {
+                    withAnimation(.snappy) { entriesExpanded = true }
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "chevron.down")
+                            .font(.caption.weight(.semibold))
+                        Text(L("展开其余 \(visible.count - displayed.count) 项 · \(Formatting.bytes(restBytes))"))
+                            .font(.caption)
+                    }
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 8)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            } else if entriesExpanded && visible.count > Self.collapseThreshold {
+                Divider().padding(.leading, 44)
+                Button {
+                    // 先瞬移回卡顶、再动画收合。两件事放同一笔动画会互相追:
+                    // 收合让内容每帧变矮,scrollTo 的目标位置也就每帧在跑。
+                    // 拆开后收合都发生在视口下方,观感只是卡片底部顺滑升起。
+                    proxy.scrollTo(Self.entriesCardTopID, anchor: .top)
+                    withAnimation(.snappy) { entriesExpanded = false }
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "chevron.up")
+                            .font(.caption.weight(.semibold))
+                        Text(L("收起")).font(.caption)
+                    }
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 8)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+            if filteredCount > 0 {
+                Divider().padding(.leading, 44)
+                Text(L("其余 \(filteredCount) 项共 \(Formatting.bytes(filteredBytes))(单个 < 100 MB),可用上方「全选」整组勾选"))
                     .font(.caption)
                     .foregroundStyle(.tertiary)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -1058,34 +1431,47 @@ private struct RuleDetailPanel: View {
         .overlay(
             RoundedRectangle(cornerRadius: 12, style: .continuous)
                 .stroke(Theme.cardStroke))
+        .id(Self.entriesCardTopID)
         .confirmationDialog(
-            "删除 \(pendingModelDelete?.displayName ?? "")?",
+            L("删除 \(pendingModelDelete?.displayName ?? "")?"),
             isPresented: Binding(
                 get: { pendingModelDelete != nil },
                 set: { if !$0 { pendingModelDelete = nil } }
             )
         ) {
-            Button("删除", role: .destructive) {
+            Button(L("删除"), role: .destructive) {
                 if let entry = pendingModelDelete {
                     if rule.id == "tool.ollama" {
                         model.deleteOllamaModel(entry)
                     } else if rule.id == "xcode.simulator-devices" {
                         model.deleteSimulator(entry)
+                    } else if rule.id == "code.claude-sessions" {
+                        model.deleteClaudeSessions(entry)
                     }
                 }
                 pendingModelDelete = nil
             }
-            Button("取消", role: .cancel) { pendingModelDelete = nil }
+            Button(L("取消"), role: .cancel) { pendingModelDelete = nil }
         } message: {
-            Text(rule.id == "tool.ollama"
-                ? "将执行 ollama rm,需要时须重新下载模型。"
-                : "将执行 xcrun simctl delete,删除该模拟器及其全部数据(App、设置、照片等)。")
+            Text(entryDeleteMessage)
         }
     }
 
-    /// 支持逐条删除的规则(有官方单条删除命令)。
+    private var entryDeleteMessage: String {
+        switch rule.id {
+        case "tool.ollama":
+            L("将执行 ollama rm,需要时须重新下载模型。")
+        case "code.claude-sessions":
+            L("将该项目的会话 jsonl 移到废纸篓;memory/ 记忆保留。删除后无法在 Claude Code 里 resume 这些对话。")
+        default:
+            L("将执行 xcrun simctl delete,删除该模拟器及其全部数据(App、设置、照片等)。")
+        }
+    }
+
+    /// 支持逐条删除的规则(有官方单条删除命令,或需要绕开整目录删除的)。
     private var entryDeleteSupported: Bool {
         rule.id == "tool.ollama" || rule.id == "xcode.simulator-devices"
+            || rule.id == "code.claude-sessions"
     }
 }
 
@@ -1140,7 +1526,7 @@ private struct DetailEntryRow: View {
                         .foregroundStyle(.secondary)
                 }
                 .buttonStyle(.borderless)
-                .help("在 Finder 中显示")
+                .help(L("在 Finder 中显示"))
                 .opacity(hovering ? 1 : 0)
 
                 Text(Formatting.bytes(entry.size))
@@ -1153,7 +1539,7 @@ private struct DetailEntryRow: View {
                             .foregroundStyle(.secondary)
                     }
                     .buttonStyle(.borderless)
-                    .help("删除 \(entry.displayName)")
+                    .help(L("删除 \(entry.displayName)"))
                 }
             }
             .padding(.horizontal, 14)
@@ -1172,7 +1558,7 @@ private struct DetailEntryRow: View {
         .background(hovering ? Color.white.opacity(0.04) : .clear)
         .onHover { hovering = $0 }
         .contextMenu {
-            Button("在 Finder 中显示") {
+            Button(L("在 Finder 中显示")) {
                 NSWorkspace.shared.activateFileViewerSelecting([entry.url])
             }
         }

@@ -23,7 +23,7 @@ struct VisibleGroup {
             .filter { $0.totalSize > 0 }
             .map { "\($0.rule.name) \(Formatting.bytes($0.totalSize))" }
         let rest = results.count - top.count
-        return rest > 0 ? (top + ["其余 \(rest) 项"]).joined(separator: " · ")
+        return rest > 0 ? (top + [L("其余 \(rest) 项")]).joined(separator: " · ")
                         : top.joined(separator: " · ")
     }
 }
@@ -39,7 +39,8 @@ final class AppModel {
     /// 以「条目」为粒度的选择(ScanEntry.id 即路径)。
     var selectedEntryIDs: Set<String> = []
     var isBusy = false
-    var lastSummary: String?
+    /// 底部操作反馈。存事件而非成品串,换语言时才能跟着重新取词。
+    var lastSummary: ActionSummary?
     var route: Route = .overview
     var showEmptyRules = false
     /// 正在执行的 Docker 深度清理项。
@@ -59,6 +60,22 @@ final class AppModel {
 
     var totalBytes: Int64 {
         results.reduce(0) { $0 + $1.totalSize }
+    }
+
+    /// 底部「清理」按钮真正能拿走的量。总量里有一大半是仅报告项
+    /// (OrbStack / 模拟器 / worktree / Ollama),得逐个进详情页用专用命令处理,
+    /// 混在一起报会让人以为点一下就能全清掉。
+    var directlyCleanableBytes: Int64 {
+        results.filter { $0.rule.safety != .reportOnly }.reduce(0) { $0 + $1.totalSize }
+    }
+
+    var reportOnlyBytes: Int64 { totalBytes - directlyCleanableBytes }
+
+    /// 启动卷容量,给总量一个参照系。清理前后都刷新。
+    var diskSpace: DiskSpace?
+
+    func refreshDiskSpace() {
+        diskSpace = DiskSpace.current()
     }
 
     var selectedBytes: Int64 {
@@ -190,6 +207,7 @@ final class AppModel {
         guard !isBusy else { return }
         isBusy = true
         scannedRuleCount = 0
+        refreshDiskSpace()
         Task {
             // 与规则扫描并行起步(它要几秒,排在后面等于进页面才开始转),
             // 但一起等到齐才收工——总量不该在进度条走完之后再跳。
@@ -273,12 +291,12 @@ final class AppModel {
             removingWorktreeID = nil
 
             guard succeeded else {
-                lastSummary = "删除 \(info.repoName) 失败(git worktree remove 报错)"
+                lastSummary = .worktreeRemoveFailed(name: info.repoName)
                 // 失败原因未知,重新发现一次拿准真实状态
                 loadWorktrees(force: true)
                 return
             }
-            lastSummary = "已删除 worktree \(info.repoName),释放 \(Formatting.bytes(info.size ?? 0))"
+            lastSummary = .worktreeRemoved(name: info.repoName, bytes: info.size ?? 0)
             // 就地摘掉这一行。删成功了就只有它没了,没必要为此把全部 worktree
             // 重新发现一遍——那要几秒,行会僵在原地等着,像卡住一样。
             withAnimation(.snappy) {
@@ -301,8 +319,8 @@ final class AppModel {
                 MaintenanceCommands.run(command)
             }.value
             lastSummary = succeeded
-                ? "已执行 \(command.command)"
-                : "\(command.command) 执行失败(命令不存在或报错)"
+                ? .maintenanceRan(command: command.command)
+                : .maintenanceFailed(command: command.command)
             runningCommandRuleID = nil
             rescanRules([command.id])
         }
@@ -375,8 +393,8 @@ final class AppModel {
                 DockerItemRemover.remove(item)
             }.value
             lastSummary = succeeded
-                ? "已删除 \(item.name),释放 \(Formatting.bytes(item.size))"
-                : "删除 \(item.name) 失败(可能正在使用)"
+                ? .dockerItemDeleted(name: item.name, bytes: item.size)
+                : .dockerItemDeleteFailed(name: item.name)
             loadDockerInventory(force: true)
             rescanRules(["tool.orbstack", "tool.docker"])
         }
@@ -391,8 +409,8 @@ final class AppModel {
                 SimulatorDeviceRemover.remove(udid: udid)
             }.value
             lastSummary = succeeded
-                ? "已删除模拟器 \(name),释放 \(Formatting.bytes(entry.size))"
-                : "删除 \(name) 失败(可能正在运行,请先关闭模拟器)"
+                ? .simulatorDeleted(name: name, bytes: entry.size)
+                : .simulatorDeleteFailed(name: name)
             rescanRules(["xcode.simulator-devices"])
         }
     }
@@ -405,9 +423,58 @@ final class AppModel {
                 OllamaModelRemover.remove(model: name)
             }.value
             lastSummary = succeeded
-                ? "已删除模型 \(name),释放 \(Formatting.bytes(entry.size))"
-                : "删除 \(name) 失败:Ollama 未在运行或找不到 CLI"
+                ? .ollamaModelDeleted(name: name, bytes: entry.size)
+                : .ollamaModelDeleteFailed(name: name)
             rescanRules(["tool.ollama"])
+        }
+    }
+
+    // MARK: 最大的会话(Claude / Codex 详情页二级视角)
+
+    var topSessions: [ScanEntry]?
+    var isLoadingTopSessions = false
+
+    /// 进详情页才拉:全量枚举 + 读 top N 的文件头,不该挡在扫描主流程里。
+    func loadTopSessions(for ruleID: String) {
+        topSessions = nil
+        isLoadingTopSessions = true
+        Task {
+            let entries = await Task.detached(priority: .userInitiated) {
+                ruleID == "code.claude-sessions"
+                    ? AgentSessions.largestClaudeSessions()
+                    : AgentSessions.largestCodexSessions()
+            }.value
+            topSessions = entries
+            isLoadingTopSessions = false
+        }
+    }
+
+    /// 删单份会话文件(挪废纸篓),完成后重扫该规则并刷新榜单。
+    func deleteSessionFile(_ entry: ScanEntry, ruleID: String) {
+        let name = entry.displayName
+        Task {
+            let succeeded = await Task.detached(priority: .userInitiated) {
+                AgentSessions.remove(entry.url)
+            }.value
+            lastSummary = succeeded
+                ? .cleaned(bytes: entry.size, toTrash: true, failures: 0)
+                : .claudeSessionsDeleteFailed(name: name)
+            rescanRules([ruleID])
+            loadTopSessions(for: ruleID)
+        }
+    }
+
+    /// 清一个项目的 Claude 会话(只删 jsonl,保留 memory/),完成后重扫。
+    func deleteClaudeSessions(_ entry: ScanEntry) {
+        let name = entry.displayName
+        Task {
+            let succeeded = await Task.detached(priority: .userInitiated) {
+                ClaudeProjects.removeSessions(in: entry.url)
+            }.value
+            lastSummary = succeeded
+                ? .cleaned(bytes: entry.size, toTrash: true, failures: 0)
+                : .claudeSessionsDeleteFailed(name: name)
+            rescanRules(["code.claude-sessions"])
         }
     }
 
@@ -420,11 +487,8 @@ final class AppModel {
                 DockerPruner.prune(target)
             }.value
 
-            if let freed {
-                lastSummary = "Docker \(target.title)已清理,释放 \(freed)"
-            } else {
-                lastSummary = "清理\(target.title)失败:daemon 未运行或命令出错"
-            }
+            lastSummary = freed.map { .dockerPruned(target: target, freed: $0) }
+                ?? .dockerPruneFailed(target: target)
             pruningTarget = nil
             loadDockerInventory(force: true)
             rescanRules(["tool.orbstack"])
@@ -448,16 +512,13 @@ final class AppModel {
                 Cleaner.clean(entries: entries, method: method)
             }.value
 
-            var summary = "已清理 \(Formatting.bytes(result.freedBytes))"
-            if method == .trash {
-                summary += ",清空废纸篓后释放"
-            }
-            if !result.failures.isEmpty {
-                summary += ",\(result.failures.count) 项失败"
-            }
-            lastSummary = summary
+            lastSummary = .cleaned(
+                bytes: result.freedBytes,
+                toTrash: method == .trash,
+                failures: result.failures.count)
             selectedEntryIDs = []
             isBusy = false
+            refreshDiskSpace()
             rescanRules(affectedRuleIDs)
         }
     }

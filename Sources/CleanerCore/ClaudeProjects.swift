@@ -60,13 +60,60 @@ public enum ClaudeProjects {
         }.compactMap { $0 }
     }
 
+    /// 「Claude Code 会话记录」规则的条目:一个项目目录一条。
+    /// 只统计顶层 *.jsonl(会话本体);memory/ 等子目录不算——它们不是清理对象。
+    /// 名字用会话里的 cwd(真实项目路径),编码目录名(-Users-star-…)人读不了。
+    /// 请在后台线程调用。
+    public static func sessionEntries() -> [ScanEntry] {
+        let fileManager = FileManager.default
+        guard let directories = try? fileManager.contentsOfDirectory(
+            at: home, includingPropertiesForKeys: [.isDirectoryKey])
+        else { return [] }
+
+        return ParallelMap.run(directories) { directory -> ScanEntry? in
+            guard let files = try? fileManager.contentsOfDirectory(
+                at: directory, includingPropertiesForKeys: [.fileSizeKey, .contentModificationDateKey])
+            else { return nil }
+            let sessions = files.filter { $0.pathExtension == "jsonl" }
+            let bytes = sessions.reduce(Int64(0)) {
+                $0 + Int64((try? $1.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0)
+            }
+            guard bytes > 0 else { return nil }
+
+            let newest = sessions.max { modified($0) < modified($1) }
+            let cwd = newest.flatMap { head(of: $0, bytes: 256 * 1024) }.flatMap(firstCwd)
+            let name = cwd.map { path in
+                let homePath = NSHomeDirectory()
+                return path.hasPrefix(homePath) ? "~" + path.dropFirst(homePath.count) : path
+            }
+            return ScanEntry(url: directory, size: bytes, label: name.map { .literal($0) })
+        }
+        .compactMap { $0 }
+        .sorted { $0.size > $1.size }
+    }
+
+    /// 清一个项目的会话:只动顶层 *.jsonl(移到废纸篓,可反悔),
+    /// memory/ 与其他文件原样保留。全部成功才返回 true。
+    public static func removeSessions(in directory: URL) -> Bool {
+        let fileManager = FileManager.default
+        guard let files = try? fileManager.contentsOfDirectory(
+            at: directory, includingPropertiesForKeys: nil)
+        else { return false }
+        var allSucceeded = true
+        for file in files where file.pathExtension == "jsonl" {
+            do { try fileManager.trashItem(at: file, resultingItemURL: nil) }
+            catch { allSucceeded = false }
+        }
+        return allSucceeded
+    }
+
     private static func modified(_ url: URL) -> Date {
         (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?
             .contentModificationDate ?? .distantPast
     }
 
     /// 只读文件开头:整份会话可能有几十 MB,而 cwd 就在头几行。
-    private static func head(of url: URL, bytes: Int) -> String? {
+    static func head(of url: URL, bytes: Int) -> String? {
         guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
         defer { try? handle.close() }
         guard let data = try? handle.read(upToCount: bytes), !data.isEmpty else { return nil }

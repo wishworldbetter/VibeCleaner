@@ -14,16 +14,6 @@ enum Theme {
     static let accentGradient = LinearGradient(
         colors: [.teal, .mint], startPoint: .leading, endPoint: .trailing)
 
-    static func categoryColor(_ category: CleanRule.Category) -> Color {
-        switch category {
-        case .xcode: .blue
-        case .packageManager: .orange
-        case .tool: .purple
-        case .runtimeDownloads: .green
-        case .worktrees: .teal
-        case .system: .pink
-        }
-    }
 }
 
 /// 品牌标记:与 App 图标同构的缺口圆环 + 飘散碎屑。

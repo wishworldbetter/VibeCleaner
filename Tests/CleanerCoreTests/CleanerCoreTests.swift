@@ -131,17 +131,53 @@ final class CleanerCoreTests: XCTestCase {
 
     // MARK: - 时间显示
 
+    /// 断言「落进哪个分档」,而不是具体译文——译文随运行语言变(CI 上通常是
+    /// 英文),硬编码中文的话换台机器就红。期望值走同一套 key 取词,
+    /// 中英文环境下都成立;译文本身由 testEnglishCatalogCoversFormattingKeys 兜底。
     func testAgeFormatting() {
         let now = Date(timeIntervalSince1970: 1_800_000_000)
         func age(daysAgo: Double) -> String {
             Formatting.age(since: now.addingTimeInterval(-daysAgo * 86_400), now: now)
         }
-        XCTAssertEqual(age(daysAgo: 0), "今天")
-        XCTAssertEqual(age(daysAgo: 1), "昨天")
-        XCTAssertEqual(age(daysAgo: 5), "5 天前")
-        XCTAssertEqual(age(daysAgo: 70), "2 个月前")
-        XCTAssertEqual(age(daysAgo: 400), "1 年多前")
-        XCTAssertEqual(age(daysAgo: 800), "2 年前")
+        XCTAssertEqual(age(daysAgo: 0), L("今天"))
+        XCTAssertEqual(age(daysAgo: 1), L("昨天"))
+        XCTAssertEqual(age(daysAgo: 5), L("\(5) 天前"))
+        XCTAssertEqual(age(daysAgo: 70), L("\(2) 个月前"))
+        XCTAssertEqual(age(daysAgo: 400), L("1 年多前"))
+        XCTAssertEqual(age(daysAgo: 800), L("\(2) 年前"))
+
+        // 分档边界:相邻档的文案必须不同,否则上面的相等断言可能是巧合
+        XCTAssertNotEqual(age(daysAgo: 5), age(daysAgo: 70))
+        XCTAssertNotEqual(age(daysAgo: 70), age(daysAgo: 800))
+    }
+
+    /// 英文表必须覆盖 age() 用到的每个 key。上面的测试对语言不敏感,
+    /// 漏翻只会静默 fallback 回中文,这里直接查表兜住。
+    func testEnglishCatalogCoversFormattingKeys() throws {
+        let path = try XCTUnwrap(
+            Bundle.module.path(forResource: "en", ofType: "lproj"),
+            "CleanerCore 的 en.lproj 没有被编进资源 bundle")
+        let en = try XCTUnwrap(Bundle(path: path))
+        for key in ["今天", "昨天", "1 年多前", "启动磁盘", "可回收"] {
+            let value = en.localizedString(forKey: key, value: nil, table: "Localizable")
+            XCTAssertNotEqual(value, key, "英文表缺 key: \(key)")
+        }
+    }
+
+    // MARK: - DiskSpace
+
+    func testDiskSpaceReadsRealVolume() throws {
+        let disk = try XCTUnwrap(DiskSpace.current())
+        XCTAssertGreaterThan(disk.total, 0)
+        XCTAssertLessThanOrEqual(disk.available, disk.total)
+        XCTAssertEqual(disk.used, disk.total - disk.available)
+        XCTAssertFalse(disk.volumeName.isEmpty)
+    }
+
+    func testDiskSpaceUsedNeverNegative() {
+        // 口径打架时(available 报得比 total 还大)不该算出负的已用
+        let disk = DiskSpace(volumeName: "X", total: 100, available: 200)
+        XCTAssertEqual(disk.used, 0)
     }
 
     // MARK: - ClaudeProjects
@@ -361,8 +397,8 @@ final class CleanerCoreTests: XCTestCase {
         let inventory = try XCTUnwrap(DockerInventoryLister.parse(json))
 
         XCTAssertEqual(inventory.images.count, 2)
-        // 按大小降序:悬空镜像 1.14GB 在前
-        XCTAssertTrue(inventory.images[0].name.hasPrefix("悬空镜像"))
+        // 按大小降序:悬空镜像 1.14GB 在前(名字随语言变,比对同 key 的取词结果)
+        XCTAssertEqual(inventory.images[0].name, L("悬空镜像 \("feedface0000")"))
         XCTAssertEqual(inventory.images[1].name, "nginx:latest")
         XCTAssertEqual(inventory.images[1].ref, "abcdef123456")
 
