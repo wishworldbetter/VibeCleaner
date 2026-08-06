@@ -1,0 +1,837 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>VibeCleaner — macOS 开发者缓存清理工具</title>
+<meta name="description" content="扫描 Xcode、包管理器、Docker、Ollama 留下的上百 GB 缓存,标好安全等级,删不删由你。原生 Swift,完全本地运行。">
+<meta name="theme-color" content="#0b0e1c">
+<meta property="og:title" content="VibeCleaner — macOS 开发者缓存清理工具">
+<meta property="og:description" content="磁盘满了?先别急着删项目。">
+<meta property="og:image" content="appicon.png">
+<link rel="icon" type="image/png" href="appicon.png">
+<link rel="apple-touch-icon" href="appicon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<!-- 异步加载展示字体:被墙/超时也不阻塞渲染,直接回退 PingFang -->
+<link rel="stylesheet" media="print" onload="this.media='all'"
+      href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400;12..96,600;12..96,700;12..96,800&display=swap">
+<style>
+  :root {
+    --bg:        oklch(14% 0.028 268);
+    --bg-window: oklch(19% 0.032 264);
+    --line:      oklch(32% 0.035 258 / 0.5);
+    --line-soft: oklch(32% 0.035 258 / 0.28);
+    --ink:       oklch(94% 0.016 180);
+    --ink-soft:  oklch(78% 0.025 220);
+    --mut:       oklch(64% 0.03 245);
+    --dim:       oklch(52% 0.032 250);
+    --teal:      oklch(83% 0.115 182);
+    --teal-deep: oklch(70% 0.11 190);
+    --mint:      oklch(91% 0.105 152);
+    --amber:     oklch(82% 0.105 82);
+    --slate:     oklch(66% 0.022 250);
+    --btn-ink:   oklch(21% 0.04 230);
+    --font-disp: "Bricolage Grotesque", "PingFang SC", "Hiragino Sans GB", sans-serif;
+    --font-body: -apple-system, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+    --font-mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, monospace;
+    --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+
+  body {
+    background: var(--bg);
+    color: var(--ink);
+    font-family: var(--font-body);
+    font-size: 16px;
+    line-height: 1.7;
+    -webkit-font-smoothing: antialiased;
+    overflow-x: hidden;
+  }
+
+  ::selection { background: oklch(83% 0.115 182 / 0.3); }
+
+  .wrap { max-width: 1080px; margin: 0 auto; padding: 0 clamp(20px, 5vw, 48px); }
+  a { color: inherit; }
+
+  /* ---------- starfield + grain ---------- */
+  #stars { position: fixed; inset: 0; z-index: -2; }
+  body::after {
+    content: ""; position: fixed; inset: 0; z-index: 90;
+    pointer-events: none; opacity: 0.05; mix-blend-mode: overlay;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23n)'/%3E%3C/svg%3E");
+  }
+
+  /* ---------- nav ---------- */
+  nav {
+    position: sticky; top: 0; z-index: 50;
+    background: color-mix(in oklch, var(--bg) 78%, transparent);
+    backdrop-filter: blur(14px);
+    border-bottom: 1px solid var(--line-soft);
+  }
+  .nav-inner { display: flex; align-items: center; height: 58px; }
+  .mark { display: flex; align-items: center; gap: 10px; text-decoration: none; }
+  .mark b { font-family: var(--font-disp); font-weight: 700; font-size: 17px; }
+  .nav-inner .dl {
+    margin-left: auto;
+    text-decoration: none; font-size: 14px; font-weight: 600;
+    color: var(--btn-ink); background: var(--teal);
+    padding: 7px 18px; border-radius: 99px;
+    transition: background 0.2s, transform 0.25s var(--ease-out);
+  }
+  .nav-inner .dl:hover { background: var(--mint); transform: translateY(-1px); }
+  .nav-inner .lang {
+    margin-left: auto;
+    background: none; border: 1px solid var(--line); color: var(--ink-soft);
+    font: 600 13px var(--font-body); padding: 6px 14px; border-radius: 99px;
+    cursor: pointer; transition: border-color 0.2s, color 0.2s;
+  }
+  .nav-inner .lang:hover { border-color: var(--teal-deep); color: var(--ink); }
+  .nav-inner .dl { margin-left: 12px; }
+
+  /* ---------- hero ---------- */
+  .hero {
+    position: relative;
+    min-height: calc(100svh - 58px);
+    display: flex; align-items: center;
+    padding: 40px 0 96px;
+  }
+  .hero::before {
+    content: ""; position: absolute; z-index: -1;
+    right: -10%; top: 8%; width: 62vmin; height: 62vmin;
+    background: radial-gradient(circle, oklch(70% 0.11 190 / 0.16), transparent 65%);
+  }
+  .hero-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1.05fr) minmax(0, 0.95fr);
+    gap: clamp(32px, 6vw, 72px);
+    align-items: center;
+    width: 100%;
+  }
+  @media (max-width: 860px) { .hero-grid { grid-template-columns: 1fr; } }
+
+  .eyebrow {
+    font-family: var(--font-mono);
+    font-size: 12px; letter-spacing: 0.22em; color: var(--teal);
+    text-transform: uppercase;
+    margin-bottom: 20px;
+  }
+  h1 {
+    font-family: var(--font-disp);
+    font-size: clamp(38px, 5vw, 60px);
+    line-height: 1.14;
+    font-weight: 800;
+    letter-spacing: -0.015em;
+    margin-bottom: 22px;
+  }
+  h1 em {
+    font-style: normal; color: var(--teal); white-space: nowrap;
+    text-shadow: 0 0 34px oklch(83% 0.115 182 / 0.45);
+  }
+  .lead {
+    color: var(--ink-soft);
+    font-size: clamp(16px, 1.6vw, 18px);
+    max-width: 27em;
+    margin-bottom: 34px;
+  }
+  .cta-row { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; margin-bottom: 18px; }
+  .btn {
+    position: relative; overflow: hidden;
+    display: inline-flex; align-items: center; gap: 9px;
+    text-decoration: none; font-weight: 600; font-size: 16px;
+    padding: 13px 26px; border-radius: 12px;
+    transition: transform 0.25s var(--ease-out), border-color 0.2s, box-shadow 0.3s;
+  }
+  .btn-primary {
+    background: linear-gradient(135deg, var(--mint), var(--teal) 60%);
+    color: var(--btn-ink);
+    box-shadow: 0 6px 28px oklch(83% 0.115 182 / 0.22);
+  }
+  .btn-primary::after {
+    content: ""; position: absolute; inset: 0;
+    background: linear-gradient(105deg, transparent 40%, oklch(100% 0 0 / 0.55) 50%, transparent 60%);
+    transform: translateX(-120%);
+  }
+  .btn-primary:hover { transform: translateY(-2px); box-shadow: 0 10px 36px oklch(83% 0.115 182 / 0.35); }
+  .btn-primary:hover::after { transform: translateX(120%); transition: transform 0.7s var(--ease-out); }
+  .btn-ghost { border: 1px solid var(--line); color: var(--ink-soft); font-weight: 500; }
+  .btn-ghost:hover { border-color: var(--teal-deep); color: var(--ink); transform: translateY(-2px); }
+  .meta {
+    font-size: 13px; color: var(--dim);
+    display: flex; gap: 8px; flex-wrap: wrap;
+  }
+  .meta span::after { content: "·"; margin-left: 8px; color: var(--line); }
+  .meta span:last-child::after { content: ""; }
+
+  .scroll-cue {
+    position: absolute; left: 50%; bottom: 26px; transform: translateX(-50%);
+    color: var(--dim);
+  }
+  .scroll-cue svg { display: block; animation: cue 2.2s var(--ease-out) infinite; }
+  @keyframes cue { 0%,100% { transform: translateY(0); opacity: 0.5; } 50% { transform: translateY(7px); opacity: 1; } }
+
+  /* ---------- ring ---------- */
+  .ring-box { position: relative; max-width: 440px; margin: 0 auto; }
+  .ring-box svg {
+    width: 100%; height: auto; display: block; overflow: visible;
+    filter: drop-shadow(0 0 26px oklch(83% 0.115 182 / 0.22));
+  }
+  #ringSpin { transform-origin: 210px 210px; animation: spin 80s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .ring-box:hover #ringSpin { animation-play-state: paused; }
+  .ring-seg { cursor: pointer; outline: none; transition: opacity 0.25s, stroke-width 0.25s; }
+  .ring-seg:focus-visible { stroke-width: 54; }   /* 键盘聚焦:加粗段落,不用默认矩形框 */
+  svg:has(.ring-seg:hover) .ring-seg:not(:hover) { opacity: 0.4; }
+  .ring-center {
+    position: absolute; inset: 0;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    text-align: center; pointer-events: none; padding: 0 19%;
+  }
+  .ring-center .num {
+    font-family: var(--font-disp);
+    font-size: clamp(32px, 4.4vw, 46px);
+    font-weight: 800; letter-spacing: -0.02em; line-height: 1.1;
+    font-variant-numeric: tabular-nums;
+  }
+  .ring-center .num small { font-size: 0.5em; font-weight: 600; color: var(--mut); margin-left: 4px; }
+  .ring-center .cap { font-size: 13px; color: var(--mut); margin-top: 7px; line-height: 1.5; }
+  .ring-center .cap b { color: var(--teal); font-weight: 600; }
+
+  /* ---------- marquee ---------- */
+  .marquee-band { padding: 34px 0 10px; border-top: 1px solid var(--line-soft); }
+  .marquee {
+    overflow: hidden; white-space: nowrap;
+    mask-image: linear-gradient(90deg, transparent, #000 12%, #000 88%, transparent);
+    -webkit-mask-image: linear-gradient(90deg, transparent, #000 12%, #000 88%, transparent);
+    padding: 7px 0;
+  }
+  .marquee-track { display: inline-flex; gap: 34px; padding-right: 34px; animation: slide 44s linear infinite; }
+  .marquee.rev .marquee-track { animation-direction: reverse; animation-duration: 52s; }
+  .marquee:hover .marquee-track { animation-play-state: paused; }
+  @keyframes slide { to { transform: translateX(-50%); } }
+  .marquee i {
+    font-style: normal; font-family: var(--font-mono);
+    font-size: 14px; color: var(--mut);
+    display: inline-flex; align-items: center; gap: 34px;
+  }
+  .marquee i::after { content: "✦"; font-size: 9px; color: oklch(70% 0.11 190 / 0.5); }
+  .marquee i.hot { color: var(--teal); }
+  .marquee-cap { text-align: center; font-size: 13px; color: var(--dim); margin-top: 18px; }
+
+  /* ---------- sections ---------- */
+  section { padding: clamp(64px, 11vh, 120px) 0; }
+  .sec-head { max-width: 640px; margin-bottom: clamp(32px, 5vh, 48px); }
+  h2 {
+    font-family: var(--font-disp);
+    font-size: clamp(27px, 3.4vw, 38px);
+    line-height: 1.25; font-weight: 700; letter-spacing: -0.01em;
+  }
+  h2 em { font-style: normal; color: var(--teal); }
+
+  /* ---------- tier pills ---------- */
+  .tier-row { display: flex; gap: 10px; flex-wrap: wrap; margin: 22px 0 34px; }
+  .tier-pill {
+    display: inline-flex; align-items: baseline; gap: 8px;
+    font-size: 13.5px; padding: 7px 16px; border-radius: 99px;
+    border: 1px solid var(--line); color: var(--mut);
+  }
+  .tier-pill b { font-weight: 600; font-size: 13.5px; }
+  .tier-pill.safe b { color: var(--teal); }
+  .tier-pill.caution b { color: var(--amber); }
+  .tier-pill.report b { color: var(--slate); }
+
+  /* ---------- faux window ---------- */
+  .window {
+    position: relative;
+    background: var(--bg-window);
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    box-shadow: 0 30px 90px oklch(8% 0.03 268 / 0.6), 0 2px 8px oklch(8% 0.03 268 / 0.4);
+    overflow: hidden;
+    max-width: 720px;
+  }
+  .window::before {
+    content: ""; position: absolute; inset: 0; z-index: 0;
+    background: radial-gradient(360px circle at var(--mx, 50%) var(--my, -20%),
+                oklch(83% 0.115 182 / 0.09), transparent 70%);
+    pointer-events: none;
+    transition: opacity 0.3s; opacity: 0;
+  }
+  .window:hover::before { opacity: 1; }
+  .window > * { position: relative; }
+  .window-bar {
+    display: flex; align-items: center; gap: 8px;
+    padding: 12px 16px;
+    border-bottom: 1px solid var(--line-soft);
+  }
+  .window-bar i { width: 12px; height: 12px; border-radius: 50%; }
+  .window-bar i:nth-child(1) { background: oklch(68% 0.17 25); }
+  .window-bar i:nth-child(2) { background: oklch(80% 0.14 85); }
+  .window-bar i:nth-child(3) { background: oklch(72% 0.16 145); }
+  .window-bar b { margin: 0 auto; transform: translateX(-26px); font-size: 13px; font-weight: 500; color: var(--mut); }
+
+  .wgroup {
+    display: flex; align-items: baseline; gap: 8px;
+    padding: 15px 20px 7px;
+    font-size: 12.5px; font-weight: 600; color: var(--dim); letter-spacing: 0.04em;
+  }
+  .wgroup em { font-style: normal; margin-left: auto; font-variant-numeric: tabular-nums; font-weight: 500; }
+  .wrow {
+    display: grid;
+    grid-template-columns: auto 1fr auto auto;
+    align-items: center; gap: 14px;
+    padding: 10px 20px;
+    transition: background 0.15s;
+  }
+  .wrow:hover { background: oklch(24% 0.03 262 / 0.5); }
+  .wrow .cbx {
+    width: 17px; height: 17px; flex: none;
+    appearance: none; -webkit-appearance: none;
+    border: 1.5px solid oklch(45% 0.03 255);
+    border-radius: 5px; cursor: pointer;
+    display: grid; place-content: center;
+    transition: background 0.18s, border-color 0.18s, transform 0.18s;
+  }
+  .wrow .cbx:checked { background: var(--teal); border-color: var(--teal); transform: scale(1.08); }
+  .wrow .cbx:checked::before {
+    content: ""; width: 9px; height: 9px;
+    background: var(--btn-ink);
+    clip-path: polygon(14% 46%, 0 62%, 38% 100%, 100% 18%, 84% 4%, 37% 71%);
+  }
+  .cbx-dash { width: 17px; text-align: center; color: var(--dim); font-size: 13px; }
+  .wname { min-width: 0; }
+  .wname b { font-size: 14.5px; font-weight: 600; display: inline-flex; align-items: center; gap: 8px; }
+  .wname .path {
+    display: block;
+    font-family: var(--font-mono); font-size: 11.5px; color: var(--dim);
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    margin-top: 1px;
+  }
+  .badge {
+    font-size: 10.5px; font-weight: 600; letter-spacing: 0.06em;
+    padding: 1.5px 7px; border-radius: 99px; border: 1px solid;
+  }
+  .badge.safe    { color: var(--teal);  border-color: oklch(83% 0.115 182 / 0.45); }
+  .badge.caution { color: var(--amber); border-color: oklch(82% 0.105 82 / 0.45); }
+  .badge.report  { color: var(--slate); border-color: oklch(66% 0.022 250 / 0.45); }
+  .wsize { font-variant-numeric: tabular-nums; font-size: 14px; color: var(--ink-soft); text-align: right; }
+  .wcmd {
+    font-family: var(--font-mono); font-size: 11px; color: var(--slate);
+    background: oklch(28% 0.03 258 / 0.55);
+    padding: 2.5px 8px; border-radius: 6px; white-space: nowrap;
+  }
+  .window-foot {
+    display: flex; align-items: center; gap: 14px;
+    padding: 13px 20px;
+    border-top: 1px solid var(--line-soft);
+    background: oklch(16% 0.03 266 / 0.6);
+  }
+  .window-foot .sel { font-size: 13px; color: var(--mut); font-variant-numeric: tabular-nums; }
+  .window-foot button {
+    margin-left: auto;
+    font: inherit; font-size: 13.5px; font-weight: 600;
+    color: var(--btn-ink); background: var(--teal);
+    border: 0; border-radius: 9px; padding: 8px 18px; cursor: pointer;
+    white-space: nowrap;
+    transition: opacity 0.2s, background 0.2s;
+  }
+  .window-foot button:disabled { opacity: 0.35; cursor: default; }
+  .window-foot button:not(:disabled):hover { background: var(--mint); }
+  .toast { font-size: 12.5px; color: var(--mut); opacity: 0; transition: opacity 0.3s; }
+  .toast.show { opacity: 1; }
+  .window-caption { font-size: 13px; color: var(--dim); margin-top: 16px; }
+  @media (max-width: 620px) {
+    .wname .path, .wcmd { display: none; }
+  }
+
+  /* ---------- stats ---------- */
+  .stats {
+    display: grid; grid-template-columns: repeat(4, 1fr);
+    border-block: 1px solid var(--line-soft);
+  }
+  @media (max-width: 720px) { .stats { grid-template-columns: 1fr 1fr; } }
+  .stat {
+    padding: clamp(26px, 4vw, 44px) clamp(14px, 2.5vw, 32px);
+  }
+  .stat + .stat { border-left: 1px solid var(--line-soft); }
+  @media (max-width: 720px) { .stat:nth-child(3) { border-left: 0; } .stat:nth-child(n+3) { border-top: 1px solid var(--line-soft); } }
+  .stat .n {
+    font-family: var(--font-disp);
+    font-size: clamp(34px, 4.6vw, 52px);
+    font-weight: 800; letter-spacing: -0.02em; line-height: 1.1;
+    color: var(--teal);
+  }
+  .stat .n small { font-size: 0.45em; font-weight: 700; margin-left: 2px; }
+  .stat p { font-size: 13.5px; color: var(--mut); margin-top: 8px; line-height: 1.5; }
+
+  /* ---------- footer ---------- */
+  .foot-cta { text-align: center; padding: clamp(80px, 14vh, 150px) 0; position: relative; }
+  .foot-cta::before {
+    content: ""; position: absolute; z-index: -1;
+    left: 50%; top: 50%; transform: translate(-50%, -50%);
+    width: 70vmin; height: 70vmin;
+    background: radial-gradient(circle, oklch(70% 0.11 190 / 0.13), transparent 65%);
+  }
+  .foot-cta .icon {
+    width: 88px; height: 88px; border-radius: 21px; margin-bottom: 26px;
+    box-shadow: 0 16px 50px oklch(8% 0.03 268 / 0.7), 0 0 60px oklch(83% 0.115 182 / 0.14);
+    transition: transform 0.4s var(--ease-out);
+  }
+  .foot-cta .icon:hover { transform: scale(1.06) rotate(-3deg); }
+  .foot-cta h2 { margin-bottom: 26px; }
+  .foot-cta .meta { justify-content: center; margin-top: 18px; }
+  footer {
+    border-top: 1px solid var(--line-soft);
+    padding: 26px 0 38px;
+    font-size: 13px; color: var(--dim);
+  }
+  footer .wrap { display: flex; gap: 12px; flex-wrap: wrap; }
+  footer span:last-child { margin-left: auto; }
+
+  /* ---------- reveal(仅 JS 可用时才隐藏,避免无 JS 空白页) ---------- */
+  html.js .reveal { opacity: 0; transform: translateY(26px); filter: blur(5px); }
+  html.js .reveal.in {
+    opacity: 1; transform: none; filter: none;
+    transition: opacity 0.65s var(--ease-out), transform 0.65s var(--ease-out), filter 0.65s var(--ease-out);
+    transition-delay: calc(var(--i, 0) * 90ms);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    html { scroll-behavior: auto; }
+    html.js .reveal { opacity: 1; transform: none; filter: none; transition: none; }
+    #ringSpin, .marquee-track, .scroll-cue svg { animation: none !important; }
+    .btn-primary::after { display: none; }
+  }
+</style>
+<script>document.documentElement.classList.add("js");</script>
+</head>
+<body>
+
+<canvas id="stars" aria-hidden="true"></canvas>
+
+<nav>
+  <div class="wrap nav-inner">
+    <a class="mark" href="#">
+      <svg width="26" height="26" viewBox="0 0 26 26" fill="none" aria-hidden="true">
+        <circle cx="13" cy="13" r="9" stroke="url(#markg)" stroke-width="5"
+                stroke-dasharray="49 8" stroke-dashoffset="9.5" transform="rotate(-52 13 13)"/>
+        <circle cx="22.5" cy="4.5" r="1" fill="#9be8c6"/><circle cx="24.5" cy="7.5" r="0.7" fill="#5fd4c9"/>
+        <defs><linearGradient id="markg" x1="4" y1="22" x2="22" y2="4">
+          <stop stop-color="#46c8c4"/><stop offset="1" stop-color="#b9f0c0"/>
+        </linearGradient></defs>
+      </svg>
+      <b>VibeCleaner</b>
+    </a>
+    <button class="lang" id="langBtn" aria-label="Switch language">EN</button>
+    <a class="dl" href="VibeCleaner-1.1.0.dmg" data-i18n="nav.dl">下载</a>
+  </div>
+</nav>
+
+<header class="hero">
+  <div class="wrap hero-grid">
+    <div>
+      <p class="eyebrow reveal">FOR MACOS DEVELOPERS</p>
+      <h1 class="reveal" style="--i:1" data-i18n="hero.h1">磁盘满了?<br>先别急着<em>删项目</em>。</h1>
+      <p class="lead reveal" style="--i:2" data-i18n="hero.lead">真正吃掉几百 GB 的是 DerivedData、Docker 虚拟磁盘,
+        和 vibe coding 落下的一地 worktree。标好安全等级——删不删,由你。</p>
+      <div class="cta-row reveal" style="--i:3">
+        <a class="btn btn-primary" href="VibeCleaner-1.1.0.dmg">
+          <svg width="15" height="15" viewBox="0 0 15 15" fill="none" aria-hidden="true"><path d="M7.5 1v9m0 0L4 6.5M7.5 10 11 6.5M2 13h11" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          <span data-i18n="cta.dl">免费下载</span>
+        </a>
+        <a class="btn btn-ghost" href="#app" data-i18n="cta.demo">看看演示</a>
+      </div>
+      <p class="meta reveal" style="--i:4">
+        <span>macOS 15+</span><span>Apple&nbsp;Silicon / Intel</span><span data-i18n="meta.signed">已签名公证</span>
+      </p>
+    </div>
+    <div class="ring-box reveal" style="--i:2">
+      <svg viewBox="0 0 420 420" role="img" aria-label="缓存占用分布示意">
+        <g id="ringSpin"></g>
+        <g id="ringDust"></g>
+      </svg>
+      <div class="ring-center">
+        <div class="num"><span id="ringNum">0</span><small id="ringUnit">GB</small></div>
+        <div class="cap" id="ringCap" data-i18n="ring.cap"><b>104.7 GB</b> 可一键清理</div>
+      </div>
+    </div>
+  </div>
+  <div class="scroll-cue" aria-hidden="true">
+    <svg width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M3 6l5 5 5-5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+  </div>
+</header>
+
+<div class="marquee-band">
+  <div class="marquee" aria-hidden="true"><div class="marquee-track" id="mq1"></div></div>
+  <div class="marquee rev" aria-hidden="true"><div class="marquee-track" id="mq2"></div></div>
+  <p class="marquee-cap reveal" data-i18n="mq.cap">从 Xcode 到 Ollama,再到 agent 落下的 worktree 和会话记录——开发机的角落它都认识。</p>
+</div>
+
+<section id="app">
+  <div class="wrap">
+    <div class="sec-head reveal">
+      <h2 data-i18n="sec.h2">删了会怎样,<em>写在明面上</em>。</h2>
+      <div class="tier-row">
+        <span class="tier-pill safe" data-i18n="tier.safe"><b>安全</b>删了自动重建</span>
+        <span class="tier-pill caution" data-i18n="tier.caution"><b>谨慎</b>能删,有代价</span>
+        <span class="tier-pill report" data-i18n="tier.report"><b>仅报告</b>只给数字和官方命令</span>
+      </div>
+    </div>
+    <div class="window reveal" style="--i:1" id="fauxWindow">
+      <div class="window-bar"><i></i><i></i><i></i><b>VibeCleaner</b></div>
+
+      <div class="wgroup" data-i18n="grp.xcode">Xcode 与模拟器 <em>54.8 GB</em></div>
+      <label class="wrow">
+        <input type="checkbox" class="cbx" data-size="48.6">
+        <span class="wname"><b>DerivedData <span class="badge safe" data-i18n="badge.safe">安全</span></b>
+          <span class="path">~/Library/Developer/Xcode/DerivedData</span></span>
+        <span></span>
+        <span class="wsize">48.6 GB</span>
+      </label>
+      <label class="wrow">
+        <input type="checkbox" class="cbx" data-size="6.2">
+        <span class="wname"><b>Archives <span class="badge caution" data-i18n="badge.caution">谨慎</span></b>
+          <span class="path">~/Library/Developer/Xcode/Archives</span></span>
+        <span></span>
+        <span class="wsize">6.2 GB</span>
+      </label>
+
+      <div class="wgroup" data-i18n="grp.pm">包管理器缓存 <em>9.6 GB</em></div>
+      <label class="wrow">
+        <input type="checkbox" class="cbx" data-size="6.2">
+        <span class="wname"><b><span data-i18n="row.npm">npm 缓存</span> <span class="badge safe" data-i18n="badge.safe">安全</span></b>
+          <span class="path">~/.npm/_cacache</span></span>
+        <span></span>
+        <span class="wsize">6.2 GB</span>
+      </label>
+
+      <div class="wgroup" data-i18n="grp.vm">容器与虚拟机 <em>82.3 GB</em></div>
+      <div class="wrow">
+        <span class="cbx-dash">—</span>
+        <span class="wname"><b><span data-i18n="row.docker">Docker 虚拟磁盘</span> <span class="badge report" data-i18n="badge.report">仅报告</span></b>
+          <span class="path">~/Library/Containers/com.docker.docker/…/Docker.raw</span></span>
+        <span class="wcmd">docker system prune</span>
+        <span class="wsize">58.3 GB</span>
+      </div>
+      <div class="wrow">
+        <span class="cbx-dash">—</span>
+        <span class="wname"><b><span data-i18n="row.ollama">Ollama 模型</span> <span class="badge report" data-i18n="badge.report">仅报告</span></b>
+          <span class="path">~/.ollama/models</span></span>
+        <span class="wcmd">ollama rm</span>
+        <span class="wsize">24.0 GB</span>
+      </div>
+
+      <div class="wgroup">Code &amp; Worktrees <em>10.4 GB</em></div>
+      <div class="wrow">
+        <span class="cbx-dash">—</span>
+        <span class="wname"><b>Git Worktrees <span class="badge report" data-i18n="badge.report">仅报告</span></b>
+          <span class="path" data-i18n="row.wt.path">agent 开出来的工作副本,未提交改动、孤儿提交都看得见</span></span>
+        <span class="wcmd">git worktree remove</span>
+        <span class="wsize">8.9 GB</span>
+      </div>
+      <label class="wrow">
+        <input type="checkbox" class="cbx" data-size="1.5">
+        <span class="wname"><b><span data-i18n="row.codex">Codex 会话记录</span> <span class="badge caution" data-i18n="badge.caution">谨慎</span></b>
+          <span class="path" data-i18n="row.codex.path">~/.codex/sessions · 按月列出,还能单删最大的那几份</span></span>
+        <span></span>
+        <span class="wsize">1.5 GB</span>
+      </label>
+
+      <div class="window-foot">
+        <span class="sel" id="selInfo">未勾选任何项</span>
+        <span class="toast" id="wToast" data-i18n="win.toast">示意而已——真扫描请下载 App :)</span>
+        <button id="cleanBtn" disabled data-i18n="win.clean">移到废纸篓</button>
+      </div>
+    </div>
+    <p class="window-caption reveal" style="--i:2" data-i18n="win.cap">交互是真的,试试勾选——注意默认一项都不勾,默认进废纸篓。</p>
+  </div>
+</section>
+
+<div class="wrap">
+  <div class="stats">
+    <div class="stat reveal"><div class="n">4<small>MB</small></div><p data-i18n="stat.swift">原生 Swift 安装包<br>不是 Electron 壳</p></div>
+    <div class="stat reveal" style="--i:1"><div class="n">0</div><p data-i18n="stat.net">网络请求<br>不统计、不上报</p></div>
+    <div class="stat reveal" style="--i:2"><div class="n">0</div><p data-i18n="stat.sel">默认勾选<br>删除的决定只属于你</p></div>
+    <div class="stat reveal" style="--i:3"><div class="n">1.4<small>s</small></div><p data-i18n="stat.stream">清单流式上屏<br>大小算完一个补一个</p></div>
+  </div>
+</div>
+
+<div class="foot-cta">
+  <div class="wrap">
+    <img class="icon reveal" src="appicon.png" alt="VibeCleaner 图标" width="88" height="88">
+    <h2 class="reveal" style="--i:1" data-i18n="foot.h2">把磁盘还给项目本身。</h2>
+    <div class="reveal" style="--i:2">
+      <a class="btn btn-primary" href="VibeCleaner-1.1.0.dmg" data-i18n="cta.dl">免费下载</a>
+    </div>
+    <p class="meta reveal" style="--i:3">
+      <span>v1.1.0</span><span>macOS 15+</span><span data-i18n="meta.universal">通用二进制</span>
+    </p>
+  </div>
+</div>
+
+<footer>
+  <div class="wrap">
+    <span>© 2026 VibeCleaner</span>
+    <span data-i18n="foot.built">用 Swift 与 SwiftUI 构建。</span>
+  </div>
+</footer>
+
+<script>
+(function () {
+  const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+  /* ---------- i18n:中文写在 HTML 里当源语言,英文是字典(同 App 的 xcstrings 思路) ---------- */
+  const EN = {
+    "nav.dl": "Download",
+    "hero.h1": "Disk full?<br>Don’t rush to <em>delete projects</em>.",
+    "hero.lead": "What actually eats hundreds of GB: DerivedData, Docker disks, and the worktrees vibe coding leaves behind. Everything safety-graded — deleting is your call.",
+    "cta.dl": "Free Download",
+    "cta.demo": "See the demo",
+    "meta.signed": "Signed & notarized",
+    "ring.cap": "<b>104.7 GB</b> cleanable",
+    "mq.cap": "From Xcode to Ollama to the worktrees and sessions your agents leave behind — it knows every corner of a dev machine.",
+    "sec.h2": "What deletion costs, <em>stated up front</em>.",
+    "tier.safe": "<b>Safe</b> rebuilds automatically",
+    "tier.caution": "<b>Caution</b> deletable, at a cost",
+    "tier.report": "<b>Report-only</b> numbers & the official command",
+    "grp.xcode": "Xcode & Simulators <em>54.8 GB</em>",
+    "grp.pm": "Package Manager Caches <em>9.6 GB</em>",
+    "grp.vm": "Containers & VMs <em>82.3 GB</em>",
+    "badge.safe": "Safe",
+    "badge.caution": "Caution",
+    "badge.report": "Report only",
+    "row.npm": "npm cache",
+    "row.docker": "Docker virtual disk",
+    "row.ollama": "Ollama models",
+    "row.codex": "Codex sessions",
+    "row.wt.path": "Working copies your agents spun up — dirty files and orphan commits all visible",
+    "row.codex.path": "~/.codex/sessions · by month, plus one-off deletes for the largest",
+    "win.toast": "Just a mock — download the app for a real scan :)",
+    "win.clean": "Move to Trash",
+    "win.cap": "The interactions are real — try ticking. Nothing is pre-selected, and deletes go to the Trash.",
+    "stat.swift": "native Swift app<br>not an Electron shell",
+    "stat.net": "network requests<br>no analytics, no telemetry",
+    "stat.sel": "pre-selected items<br>deleting stays your decision",
+    "stat.stream": "to first results<br>sizes stream in as they finish",
+    "foot.h2": "Give the disk back to your projects.",
+    "meta.universal": "Universal binary",
+    "foot.built": "Built with Swift and SwiftUI.",
+  };
+  const ZH = {};
+  const i18nNodes = [...document.querySelectorAll("[data-i18n]")];
+  i18nNodes.forEach(n => { const k = n.dataset.i18n; if (!(k in ZH)) ZH[k] = n.innerHTML; });
+  let LANG = localStorage.getItem("vc-lang")
+    || ((navigator.language || "").toLowerCase().startsWith("zh") ? "zh" : "en");
+  const zh = () => LANG === "zh";
+  const t = (k) => (zh() ? ZH : EN)[k] ?? ZH[k];
+
+  /* ---------- scroll reveal ---------- */
+  const io = new IntersectionObserver((entries) => {
+    for (const e of entries) if (e.isIntersecting) { e.target.classList.add("in"); io.unobserve(e.target); }
+  }, { threshold: 0.12 });
+  document.querySelectorAll(".reveal").forEach(el => io.observe(el));
+
+  /* ---------- starfield ---------- */
+  const cv = document.getElementById("stars"), cx2 = cv.getContext("2d");
+  let W, H, DPR = Math.min(devicePixelRatio || 1, 2), stars = [];
+  const size = () => {
+    W = innerWidth; H = innerHeight;
+    cv.width = W * DPR; cv.height = H * DPR;
+    cv.style.width = W + "px"; cv.style.height = H + "px";
+    cx2.setTransform(DPR, 0, 0, DPR, 0, 0);
+  };
+  size(); addEventListener("resize", size);
+  const N = Math.min(140, (innerWidth * innerHeight) / 12000);
+  for (let i = 0; i < N; i++) stars.push({
+    x: Math.random() * 100, y: Math.random() * 100,
+    z: 0.3 + Math.random() * 0.7,
+    r: 0.4 + Math.random() * 1.3,
+    p: Math.random() * Math.PI * 2,
+    c: Math.random() > 0.75 ? "143,232,201" : (Math.random() > 0.5 ? "87,210,200" : "190,205,235"),
+  });
+  let mx = 0, my = 0, tmx = 0, tmy = 0;
+  addEventListener("pointermove", e => {
+    tmx = (e.clientX / W - 0.5) * 2; tmy = (e.clientY / H - 0.5) * 2;
+  });
+  const draw = (t) => {
+    cx2.clearRect(0, 0, W, H);
+    mx += (tmx - mx) * 0.04; my += (tmy - my) * 0.04;
+    for (const s of stars) {
+      const tw = 0.45 + 0.55 * Math.abs(Math.sin(t / 1600 + s.p));
+      const x = (s.x / 100) * W - mx * s.z * 14;
+      const y = ((s.y - (reduced ? 0 : t / 4000 * s.z)) % 100 + 100) % 100 / 100 * H - my * s.z * 14;
+      cx2.beginPath();
+      cx2.arc(x, y, s.r * s.z, 0, 7);
+      cx2.fillStyle = `rgba(${s.c},${(tw * s.z * 0.7).toFixed(2)})`;
+      cx2.fill();
+    }
+    if (!reduced) requestAnimationFrame(draw);
+  };
+  reduced ? draw(0) : requestAnimationFrame(draw);
+
+  /* ---------- hero ring ---------- */
+  const SEGS = [
+    { name: "DerivedData",     gb: 48.6, tier: "可清理", c: "oklch(83% 0.115 182)" },
+    { name: "包管理器缓存",     en: "Package caches",   gb: 24.9, tier: "可清理", c: "oklch(86% 0.11 168)"  },
+    { name: "系统与下载",       en: "System & Downloads", gb: 12.7, tier: "可清理", c: "oklch(89% 0.105 158)" },
+    { name: "Worktrees",       gb:  9.8, tier: "可清理", c: "oklch(91% 0.10 150)"  },
+    { name: "运行时下载",       en: "Runtime downloads", gb:  8.7, tier: "可清理", c: "oklch(93% 0.09 144)"  },
+    { name: "iOS 模拟器",      en: "iOS Simulators",    gb: 32.1, tier: "仅报告", c: "oklch(58% 0.03 250)"  },
+    { name: "Docker 虚拟磁盘",  en: "Docker virtual disk", gb: 58.3, tier: "仅报告", c: "oklch(48% 0.032 255)" },
+    { name: "Ollama 模型",     en: "Ollama models",     gb: 24.0, tier: "仅报告", c: "oklch(40% 0.03 260)"  },
+  ];
+  const segName = (s) => zh() ? s.name : (s.en || s.name);
+  const tierName = (s) => s.tier === "可清理"
+    ? (zh() ? "可清理" : "cleanable") : (zh() ? "仅报告" : "report only");
+  const TOTAL = SEGS.reduce((s, x) => s + x.gb, 0);
+  const spin = document.getElementById("ringSpin");
+  const dust = document.getElementById("ringDust");
+  const NS = "http://www.w3.org/2000/svg";
+  const CX = 210, CY = 210, R = 150, SW = 46;
+  const GAP = 2.2, NOTCH = 16, START = -52;
+  const sweep = 360 - NOTCH - GAP * (SEGS.length - 1);
+  const pt = (a) => {
+    const r = (a - 90) * Math.PI / 180;
+    return [CX + R * Math.cos(r), CY + R * Math.sin(r)];
+  };
+  let angle = START + NOTCH / 2;
+  const numEl = document.getElementById("ringNum");
+  const capEl = document.getElementById("ringCap");
+  SEGS.forEach((s, i) => {
+    const a0 = angle, a1 = angle + sweep * (s.gb / TOTAL);
+    angle = a1 + GAP;
+    const [x0, y0] = pt(a0), [x1, y1] = pt(a1);
+    const p = document.createElementNS(NS, "path");
+    p.setAttribute("d", `M ${x0} ${y0} A ${R} ${R} 0 ${a1 - a0 > 180 ? 1 : 0} 1 ${x1} ${y1}`);
+    p.setAttribute("fill", "none");
+    p.setAttribute("stroke", s.c);
+    p.setAttribute("stroke-width", SW);
+    p.setAttribute("class", "ring-seg");
+    p.setAttribute("tabindex", "0");
+    p.setAttribute("aria-label", `${segName(s)} ${s.gb} GB(${tierName(s)})`);
+    const show = () => { numEl.textContent = s.gb.toFixed(1); capEl.innerHTML = `${segName(s)} · ${tierName(s)}`; };
+    const hide = () => { numEl.textContent = TOTAL.toFixed(1); capEl.innerHTML = t("ring.cap"); };
+    p.addEventListener("mouseenter", show); p.addEventListener("focus", show);
+    p.addEventListener("mouseleave", hide); p.addEventListener("blur", hide);
+    spin.appendChild(p);
+    if (!reduced) {
+      const len = p.getTotalLength();
+      p.style.strokeDasharray = len;
+      p.style.strokeDashoffset = len;
+      p.style.transition = `stroke-dashoffset 0.9s cubic-bezier(0.22,1,0.36,1) ${0.15 + i * 0.1}s`;
+      requestAnimationFrame(() => requestAnimationFrame(() => { p.style.strokeDashoffset = 0; }));
+      p.addEventListener("transitionend", () => { p.style.strokeDasharray = "none"; p.style.transition = ""; }, { once: true });
+    }
+  });
+  /* 缺口处的星尘,同图标 */
+  for (let i = 0; i < 16; i++) {
+    const a = START + (Math.random() - 0.5) * 26;
+    const rr = R - 24 + Math.random() * 70;
+    const rad = (a - 90) * Math.PI / 180;
+    const c = document.createElementNS(NS, "circle");
+    c.setAttribute("cx", CX + rr * Math.cos(rad));
+    c.setAttribute("cy", CY + rr * Math.sin(rad));
+    c.setAttribute("r", (0.8 + Math.random() * 1.8).toFixed(1));
+    c.setAttribute("fill", Math.random() > 0.5 ? "#8fe8c9" : "#57d2c8");
+    c.setAttribute("opacity", (0.25 + Math.random() * 0.6).toFixed(2));
+    dust.appendChild(c);
+  }
+  /* 中心数字滚上去 */
+  if (reduced) { numEl.textContent = TOTAL.toFixed(1); }
+  else {
+    const t0 = performance.now(), D = 1500;
+    const tick = (t) => {
+      const k = Math.min(1, (t - t0) / D), e = 1 - Math.pow(1 - k, 4);
+      numEl.textContent = (TOTAL * e).toFixed(1);
+      if (k < 1) requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  }
+
+  /* ---------- marquee ---------- */
+  const TOOLS = ["Xcode", "DerivedData", "iOS 模拟器", "SwiftPM", "CocoaPods", "Carthage", "Homebrew",
+    "npm", "Yarn", "pnpm", "Bun", "pip", "uv", "Cargo", "Go", "Gradle", "Maven",
+    "Docker", "OrbStack", "Ollama", "Playwright", "Puppeteer", "Electron", "git worktree",
+    "Claude Code 会话", "Codex 会话", "Chrome 缓存", "Arc", "临时目录", "安装镜像"];
+  const TOOLS_EN_MAP = {
+    "iOS 模拟器": "iOS Simulators", "Claude Code 会话": "Claude Code sessions",
+    "Codex 会话": "Codex sessions", "Chrome 缓存": "Chrome cache",
+    "临时目录": "Temp folders", "安装镜像": "Installer images",
+  };
+  const HOT = new Set(["DerivedData", "Docker", "Ollama", "npm", "Xcode", "git worktree"]);
+  const fill = (el, list) => {
+    const half = list.map(t => `<i${HOT.has(t) ? ' class="hot"' : ""}>${t}</i>`).join("");
+    el.innerHTML = half + half;   /* 两份内容,位移 -50% 无缝循环 */
+  };
+  const fillMarquees = () => {
+    const list = zh() ? TOOLS : TOOLS.map(x => TOOLS_EN_MAP[x] || x);
+    fill(document.getElementById("mq1"), list);
+    fill(document.getElementById("mq2"), [...list].reverse());
+  };
+  fillMarquees();
+
+  /* ---------- faux window ---------- */
+  const win = document.getElementById("fauxWindow");
+  win.addEventListener("pointermove", (e) => {
+    const r = win.getBoundingClientRect();
+    win.style.setProperty("--mx", ((e.clientX - r.left) / r.width * 100) + "%");
+    win.style.setProperty("--my", ((e.clientY - r.top) / r.height * 100) + "%");
+  });
+  const boxes = [...win.querySelectorAll(".cbx")];
+  const selInfo = document.getElementById("selInfo");
+  const cleanBtn = document.getElementById("cleanBtn");
+  const toast = document.getElementById("wToast");
+  let touched = false;
+  const sync = () => {
+    const on = boxes.filter(b => b.checked);
+    const gb = on.reduce((s, b) => s + parseFloat(b.dataset.size), 0);
+    selInfo.textContent = on.length
+      ? (zh() ? `已选 ${on.length} 项 · ${gb.toFixed(1)} GB` : `${on.length} selected · ${gb.toFixed(1)} GB`)
+      : (zh() ? "未勾选任何项" : "Nothing selected");
+    cleanBtn.disabled = !on.length;
+  };
+  boxes.forEach(b => b.addEventListener("change", () => { touched = true; sync(); }));
+  cleanBtn.addEventListener("click", () => {
+    toast.classList.add("show");
+    setTimeout(() => toast.classList.remove("show"), 2600);
+  });
+  /* 滚到可见后小演示:勾两项(用户没动过才演) */
+  const wio = new IntersectionObserver((es) => {
+    if (!es[0].isIntersecting) return;
+    wio.disconnect();
+    if (reduced) return;
+    setTimeout(() => { if (!touched && boxes[0]) { boxes[0].checked = true; sync(); } }, 900);
+    setTimeout(() => { if (!touched && boxes[2]) { boxes[2].checked = true; sync(); } }, 1500);
+  }, { threshold: 0.5 });
+  wio.observe(win);
+
+  /* ---------- i18n 应用与切换 ---------- */
+  const langBtn = document.getElementById("langBtn");
+  const applyLang = () => {
+    document.documentElement.lang = zh() ? "zh-CN" : "en";
+    document.title = zh()
+      ? "VibeCleaner — macOS 开发者缓存清理工具"
+      : "VibeCleaner — cache cleaner for macOS developers";
+    document.querySelector('meta[name="description"]').setAttribute("content", zh()
+      ? "扫描 Xcode、包管理器、Docker、Ollama 留下的上百 GB 缓存,标好安全等级,删不删由你。原生 Swift,完全本地运行。"
+      : "Find the hundreds of GB left behind by Xcode, package managers, Docker, Ollama and coding agents. Safety-graded — you decide what gets deleted. Native Swift, fully local.");
+    document.querySelector('meta[property="og:description"]').setAttribute("content", zh()
+      ? "磁盘满了?先别急着删项目。"
+      : "Disk full? Don’t rush to delete your projects.");
+    langBtn.textContent = zh() ? "EN" : "中文";
+    i18nNodes.forEach(n => { n.innerHTML = t(n.dataset.i18n); });
+    fillMarquees();
+    sync();
+  };
+  langBtn.addEventListener("click", () => {
+    LANG = zh() ? "en" : "zh";
+    localStorage.setItem("vc-lang", LANG);
+    applyLang();
+  });
+  if (!zh()) applyLang();   /* 中文是源语言,首屏就是中文时不必重写 DOM */
+})();
+</script>
+</body>
+</html>
