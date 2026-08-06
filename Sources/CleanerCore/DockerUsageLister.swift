@@ -32,25 +32,24 @@ public enum DockerUsageLister {
             ["system", "df", "--format", "{{json .}}"], timeout: 20
         ) else { return [] }
 
-        let labels = [
-            "Images": "镜像",
-            "Containers": "容器",
-            "Local Volumes": "数据卷",
-            "Build Cache": "构建缓存",
-        ]
-
         var result: [ScanEntry] = []
         for line in text.split(separator: "\n") {
             guard let object = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any],
-                  let type = object["Type"] as? String else { continue }
+                  let type = object["Type"] as? String,
+                  let kind = DockerUsageKind.from(dfType: type) else { continue }
 
             let size = parseDockerSize(object["Size"] as? String ?? "")
-            var name = "\(labels[type] ?? type) \(object["TotalCount"].map { "\($0)" } ?? "?") 个"
-            if let reclaimable = (object["Reclaimable"] as? String)?.split(separator: " ").first,
-               reclaimable != "0B" {
-                name += " · 可回收 \(reclaimable)"
-            }
-            result.append(ScanEntry(url: pseudoBase.appendingPathComponent(name), size: size))
+            let count = object["TotalCount"].map { "\($0)" } ?? "?"
+            let reclaimable = (object["Reclaimable"] as? String)?
+                .split(separator: " ").first
+                .map(String.init)
+                .flatMap { $0 == "0B" ? nil : $0 }
+
+            result.append(ScanEntry(
+                // 路径用语言无关的标识:名字跟着语言变,但 id(= url.path)不能变
+                url: pseudoBase.appendingPathComponent(kind.rawValue),
+                size: size,
+                label: .dockerUsage(kind: kind, count: count, reclaimable: reclaimable)))
         }
         return result
     }
@@ -82,8 +81,9 @@ public enum OrbStackRefresher {
         let breakdownTotal = breakdown.reduce(Int64(0)) { $0 + $1.size }
         if diskTotal > breakdownTotal {
             breakdown.append(ScanEntry(
-                url: base.appendingPathComponent("docker/系统与其他"),
-                size: diskTotal - breakdownTotal))
+                url: base.appendingPathComponent("docker/other"),
+                size: diskTotal - breakdownTotal,
+                label: .dockerOther))
         }
         return breakdown.sorted { $0.size > $1.size }
     }
@@ -101,32 +101,32 @@ public enum DockerPruneTarget: String, CaseIterable, Identifiable, Sendable {
 
     public var title: String {
         switch self {
-        case .buildCache: "构建缓存"
-        case .images: "未使用镜像"
-        case .containers: "已停止容器"
-        case .volumes: "未使用数据卷"
+        case .buildCache: L("构建缓存")
+        case .images: L("未使用镜像")
+        case .containers: L("已停止容器")
+        case .volumes: L("未使用数据卷")
         }
     }
 
     public var detail: String {
         switch self {
-        case .buildCache: "docker builder prune,下次构建时重新生成"
-        case .images: "删除未被任何容器引用的镜像,需要时重新拉取"
-        case .containers: "删除所有已退出的容器"
-        case .volumes: "删除未被容器挂载的数据卷,卷内数据(如数据库)永久丢失"
+        case .buildCache: L("docker builder prune,下次构建时重新生成")
+        case .images: L("删除未被任何容器引用的镜像,需要时重新拉取")
+        case .containers: L("删除所有已退出的容器")
+        case .volumes: L("删除未被容器挂载的数据卷,卷内数据(如数据库)永久丢失")
         }
     }
 
     /// 是否有数据永久丢失风险(需要额外确认)。
     public var isDestructive: Bool { self == .volumes }
 
-    /// df 分解条目名的前缀,用于对应"可回收"提示。
-    public var entryLabelPrefix: String {
+    /// 对应的 df 占用类别,用来在分解条目里找出这一项的「可回收」量。
+    public var usageKind: DockerUsageKind {
         switch self {
-        case .buildCache: "构建缓存"
-        case .images: "镜像"
-        case .containers: "容器"
-        case .volumes: "数据卷"
+        case .buildCache: .buildCache
+        case .images: .images
+        case .containers: .containers
+        case .volumes: .volumes
         }
     }
 
@@ -188,8 +188,8 @@ public enum DockerInventoryLister {
             let inUse = (entry["Containers"] as? String).flatMap(Int.init) ?? 0
             images.append(DockerItem(
                 kind: .image,
-                name: repository == "<none>" ? "悬空镜像 \(ref)" : "\(repository):\(tag)",
-                detail: inUse > 0 ? "被 \(inUse) 个容器使用" : "未被容器使用",
+                name: repository == "<none>" ? L("悬空镜像 \(ref)") : "\(repository):\(tag)",
+                detail: inUse > 0 ? L("被 \(inUse) 个容器使用") : L("未被容器使用"),
                 size: DockerUsageLister.parseDockerSize(entry["Size"] as? String ?? ""),
                 ref: ref))
         }
@@ -214,7 +214,7 @@ public enum DockerInventoryLister {
             volumes.append(DockerItem(
                 kind: .volume,
                 name: name,
-                detail: links > 0 ? "被 \(links) 个容器挂载" : "未被容器挂载",
+                detail: links > 0 ? L("被 \(links) 个容器挂载") : L("未被容器挂载"),
                 size: DockerUsageLister.parseDockerSize(entry["Size"] as? String ?? ""),
                 ref: name))
         }

@@ -10,14 +10,14 @@ public enum Formatting {
     public static func age(since date: Date, now: Date = Date()) -> String {
         let days = Int(now.timeIntervalSince(date) / 86_400)
         switch days {
-        case ..<0: return "刚刚"
-        case 0: return "今天"
-        case 1: return "昨天"
-        case 2..<30: return "\(days) 天前"
-        case 30..<365: return "\(days / 30) 个月前"
+        case ..<0: return L("刚刚")
+        case 0: return L("今天")
+        case 1: return L("昨天")
+        case 2..<30: return L("\(days) 天前")
+        case 30..<365: return L("\(days / 30) 个月前")
         default:
             let years = days / 365
-            return years >= 2 ? "\(years) 年前" : "1 年多前"
+            return years >= 2 ? L("\(years) 年前") : L("1 年多前")
         }
     }
 }

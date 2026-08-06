@@ -7,7 +7,7 @@ struct VibeCleanerApp: App {
 
     var body: some Scene {
         WindowGroup("VibeCleaner") {
-            ContentView()
+            RootView()
         }
         .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 1200, height: 760)
