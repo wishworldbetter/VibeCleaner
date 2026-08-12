@@ -87,6 +87,18 @@ for b in "${RESOURCE_BUNDLES[@]}"; do
     cp -R "$b" "$APP/Contents/Resources/"
 done
 
+# ── Sparkle.framework 内嵌 ────────────────────────────────────────────────
+step "内嵌 Sparkle.framework"
+SPARKLE_DIR="$ROOT/.build/artifacts/sparkle/Sparkle"
+SPARKLE_FW="$SPARKLE_DIR/Sparkle.xcframework/macos-arm64_x86_64/Sparkle.framework"
+[ -d "$SPARKLE_FW" ] || die "没找到 Sparkle.framework,先跑一次 swift build 拉取依赖"
+mkdir -p "$APP/Contents/Frameworks"
+cp -R "$SPARKLE_FW" "$APP/Contents/Frameworks/"
+# SwiftPM 链接的是 @rpath/Sparkle.framework/...,裸二进制的 rpath 指向本机
+# 构建目录,用户机器上解析不到;补一条指向 .app 内 Frameworks 的。
+install_name_tool -add_rpath "@executable_path/../Frameworks" \
+    "$APP/Contents/MacOS/$EXECUTABLE"
+
 # 图标:优先现成的 icns,其次用 1024×1024 的 PNG 现生成一套
 ICON_ENTRY=""
 if [ -f "$ROOT/assets/AppIcon.icns" ]; then
@@ -133,6 +145,10 @@ cat > "$APP/Contents/Info.plist" <<PLIST
     <key>NSHighResolutionCapable</key>       <true/>
     <key>NSHumanReadableCopyright</key>      <string>Copyright © 2026. All rights reserved.</string>
 ${ICON_ENTRY:+    <key>CFBundleIconFile</key>              <string>$ICON_ENTRY</string>}
+    <!-- Sparkle 自动更新:feed 与 EdDSA 公钥(私钥在钥匙串 account=VibeCleaner) -->
+    <key>SUFeedURL</key>                     <string>https://vibecleaner.app/appcast.xml</string>
+    <key>SUPublicEDKey</key>                 <string>ZdDncXD7yZ8rUuBeBTZCTet1R9wGhsoQLKsKZwITBp8=</string>
+    <key>SUEnableAutomaticChecks</key>       <true/>
     <key>NSDesktopFolderUsageDescription</key>   <string>扫描并清理桌面下的开发缓存与 worktree。</string>
     <key>NSDocumentsFolderUsageDescription</key> <string>扫描并清理「文稿」下的开发缓存与 worktree。</string>
     <key>NSDownloadsFolderUsageDescription</key> <string>扫描并清理「下载」下的开发缓存。</string>
@@ -147,6 +163,21 @@ plutil -lint "$APP/Contents/Info.plist" >/dev/null || die "Info.plist 格式错�
 # --options runtime 打开 Hardened Runtime(公证的硬性要求),
 # --timestamp 打安全时间戳(证书过期后签名仍有效,同样是公证要求)。
 step "Developer ID 签名"
+# Sparkle 内嵌的更新器组件必须逐个补签(Sparkle 官方分发的签名过不了公证):
+# XPC 服务 → Autoupdate/Updater.app → 框架本体,由内到外。
+FW="$APP/Contents/Frameworks/Sparkle.framework"
+codesign --force --options runtime --timestamp \
+    --sign "$SIGN_IDENTITY" "$FW/Versions/B/XPCServices/Installer.xpc"
+# Downloader 带沙箱 entitlements,重签时要保留
+codesign --force --options runtime --timestamp --preserve-metadata=entitlements \
+    --sign "$SIGN_IDENTITY" "$FW/Versions/B/XPCServices/Downloader.xpc"
+codesign --force --options runtime --timestamp \
+    --sign "$SIGN_IDENTITY" "$FW/Versions/B/Autoupdate"
+codesign --force --options runtime --timestamp \
+    --sign "$SIGN_IDENTITY" "$FW/Versions/B/Updater.app"
+codesign --force --options runtime --timestamp \
+    --sign "$SIGN_IDENTITY" "$FW"
+
 for b in "$APP/Contents/Resources/"*.bundle; do
     codesign --force --options runtime --timestamp \
         --sign "$SIGN_IDENTITY" "$b"
@@ -170,9 +201,23 @@ if [ "$DO_NOTARIZE" = 1 ]; then
     step "装订公证票据"
     xcrun stapler staple "$APP"
     rm -f "$ZIP"
-    # 重新打一份带票据的 zip,给直接下载 zip 的用户
+    # 重新打一份带票据的 zip,给直接下载 zip 的用户(也是 Sparkle 的更新包)
     ditto -c -k --keepParent "$APP" "$ZIP"
     echo "→ $ZIP"
+
+    # ── Sparkle appcast ───────────────────────────────────────────────────
+    # dist/updates 存历代更新 zip,generate_appcast 用钥匙串里的私钥
+    # (account=VibeCleaner)给每个包算 EdDSA 签名,写出 appcast.xml;
+    # 发版时把新 zip + appcast.xml 一起拷进 website/ 部署。
+    step "生成 appcast"
+    UPDATES="$DIST/updates"
+    mkdir -p "$UPDATES"
+    cp -f "$ZIP" "$UPDATES/"
+    "$SPARKLE_DIR/bin/generate_appcast" \
+        --account VibeCleaner \
+        --download-url-prefix "https://vibecleaner.app/" \
+        "$UPDATES"
+    echo "→ $UPDATES/appcast.xml"
 fi
 
 # ── 6. DMG ─────────────────────────────────────────────────────────────────

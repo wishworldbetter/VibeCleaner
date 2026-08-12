@@ -11,11 +11,19 @@ let package = Package(
         .library(name: "CleanerCore", targets: ["CleanerCore"]),
         .executable(name: "VibeCleaner", targets: ["VibeCleanerApp"]),
     ],
+    dependencies: [
+        // 自动更新。二进制 XCFramework,artifact 里自带
+        // generate_keys / generate_appcast / sign_update 工具链(发版脚本用)。
+        .package(url: "https://github.com/sparkle-project/Sparkle", from: "2.6.0"),
+    ],
     targets: [
         .target(name: "CleanerCore", resources: [.process("Resources")]),
         .executableTarget(
             name: "VibeCleanerApp",
-            dependencies: ["CleanerCore"],
+            dependencies: [
+                "CleanerCore",
+                .product(name: "Sparkle", package: "Sparkle"),
+            ],
             resources: [.process("Resources")]
         ),
         .testTarget(name: "CleanerCoreTests", dependencies: ["CleanerCore"]),

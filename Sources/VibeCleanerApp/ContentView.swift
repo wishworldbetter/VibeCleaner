@@ -27,6 +27,8 @@ struct ContentView: View {
     @State private var showCleanConfirm = false
     // 首次打开默认深色(品牌主视觉);用户在菜单里切过之后就跟随所存偏好
     @AppStorage("appearanceMode") private var appearanceMode: AppearanceMode = .dark
+    // 首次取用即启动 Sparkle(发布版会顺带排定后台检查)
+    @ObservedObject private var updater = Updater.shared
 
     var body: some View {
         ZStack {
@@ -101,6 +103,9 @@ struct ContentView: View {
                         Text(option.displayName).tag(option)
                     }
                 }
+                Divider()
+                Button(L("检查更新…")) { updater.checkForUpdates() }
+                    .disabled(!updater.canCheckForUpdates)
             } label: {
                 Image(systemName: "ellipsis")
                     .font(.system(size: 14, weight: .semibold))
