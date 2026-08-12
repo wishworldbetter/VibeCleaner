@@ -9,3 +9,4 @@ __pycache__/
 dist/
 .playwright-mcp/
 website/*.dmg
+website/*.zip

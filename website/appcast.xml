@@ -1,0 +1,14 @@
+<?xml version="1.0" standalone="yes"?>
+<rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0">
+    <channel>
+        <title>VibeCleaner</title>
+        <item>
+            <title>1.2.0</title>
+            <pubDate>Thu, 13 Aug 2026 00:15:13 +0800</pubDate>
+            <sparkle:version>49</sparkle:version>
+            <sparkle:shortVersionString>1.2.0</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
+            <enclosure url="https://vibecleaner.app/VibeCleaner-1.2.0.zip" length="5031693" type="application/octet-stream" sparkle:edSignature="RvYJzTb6lsBhqSl2RHEVzCMaU57crXcs3jPnRe2ff3uDM/d8tpzaPXhu6i6J4mX2pN/btJI6ed+AC3QHbxeuAQ=="/>
+        </item>
+    </channel>
+</rss>
