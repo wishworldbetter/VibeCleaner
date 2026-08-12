@@ -25,6 +25,8 @@ struct ContentView: View {
     let model: AppModel
     @Binding var language: AppLanguage
     @State private var showCleanConfirm = false
+    // 首次打开默认深色(品牌主视觉);用户在菜单里切过之后就跟随所存偏好
+    @AppStorage("appearanceMode") private var appearanceMode: AppearanceMode = .dark
 
     var body: some View {
         ZStack {
@@ -41,8 +43,9 @@ struct ContentView: View {
             }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) { bottomBar }
-        .preferredColorScheme(.dark)
-        .tint(.teal)
+        .preferredColorScheme(appearanceMode.colorScheme)
+        // 品牌 tint:亮色下用加深的 accentA,系统 teal 在白底上会发虚
+        .tint(Theme.accentA)
         // 换语言会重建本视图,task 也跟着重跑一次——已经扫过就别再扫
         .task { if model.results.isEmpty { model.scan() } }
         .frame(minWidth: 1080, minHeight: 680)
@@ -82,6 +85,11 @@ struct ContentView: View {
             Menu {
                 Toggle(L("显示空项"), isOn: $model.showEmptyRules)
                 Divider()
+                Picker(L("外观"), selection: $appearanceMode) {
+                    ForEach(AppearanceMode.allCases) { mode in
+                        Text(mode.displayName).tag(mode)
+                    }
+                }
                 Picker(L("语言"), selection: Binding(
                     get: { language },
                     set: {
@@ -96,6 +104,8 @@ struct ContentView: View {
             } label: {
                 Image(systemName: "ellipsis")
                     .font(.system(size: 14, weight: .semibold))
+                    // borderlessButton 菜单默认染 tint 色,和旁边刷新按钮不成对
+                    .foregroundStyle(.primary)
                     .frame(width: 30, height: 30)
                     .background(Theme.card, in: Circle())
                     .overlay(Circle().stroke(Theme.cardStroke))
@@ -230,8 +240,10 @@ struct ContentView: View {
                     Capsule().fill(
                         model.selectedBytes > 0
                             ? AnyShapeStyle(Theme.accentGradient)
-                            : AnyShapeStyle(Color.white.opacity(0.1))))
-                .foregroundStyle(model.selectedBytes > 0 ? .black : .secondary)
+                            : AnyShapeStyle(Theme.disabledPill)))
+                .foregroundStyle(
+                    model.selectedBytes > 0
+                        ? AnyShapeStyle(Theme.onAccent) : AnyShapeStyle(.secondary))
                 .shadow(
                     color: model.selectedBytes > 0 ? .teal.opacity(0.45) : .clear,
                     radius: 14, y: 2)
@@ -341,19 +353,21 @@ private struct RuleCard: View {
 
     @ViewBuilder
     private var checkbox: some View {
+        // 这里都是 borderless 按钮:层级式 .secondary 会从 tint 派生出
+        // 半透明品牌色,浅色底下发虚,统一用中性的 Color.secondary
         if rule.safety == .reportOnly {
             Image(systemName: "info.circle")
-                .foregroundStyle(.secondary.opacity(0.7))
+                .foregroundStyle(Color.secondary.opacity(0.7))
         } else if result.totalSize == 0 {
             Image(systemName: "circle.dashed")
-                .foregroundStyle(.secondary.opacity(0.5))
+                .foregroundStyle(Color.secondary.opacity(0.5))
         } else {
             Image(systemName: checkSymbol)
                 .font(.system(size: 16))
                 .foregroundStyle(
                     selection != .none
                         ? AnyShapeStyle(Theme.accentGradient)
-                        : AnyShapeStyle(.secondary.opacity(0.55)))
+                        : AnyShapeStyle(Color.secondary.opacity(0.55)))
         }
     }
 
@@ -394,10 +408,10 @@ private struct DiskSegmentedBar: View {
     var body: some View {
         GeometryReader { geo in
             HStack(spacing: 1) {
-                segment(breakdown.otherUsed, geo.size.width, AnyShapeStyle(Color.white.opacity(0.14)))
+                segment(breakdown.otherUsed, geo.size.width, AnyShapeStyle(Theme.barUsed))
                 segment(breakdown.reportOnly, geo.size.width, AnyShapeStyle(Color.orange.opacity(0.55)))
                 segment(breakdown.cleanable, geo.size.width, AnyShapeStyle(Theme.accentGradient))
-                segment(breakdown.disk.available, geo.size.width, AnyShapeStyle(Color.white.opacity(0.05)))
+                segment(breakdown.disk.available, geo.size.width, AnyShapeStyle(Theme.barFree))
             }
             .clipShape(Capsule())
         }
@@ -511,6 +525,7 @@ private struct GroupHeader: View {
     let model: AppModel
 
     @State private var hovering = false
+    @Environment(\.colorScheme) private var colorScheme
 
     private var category: CleanRule.Category { group.category }
     private var expanded: Bool { model.isExpanded(category) }
@@ -523,7 +538,9 @@ private struct GroupHeader: View {
                 // 圆点 = 该分类在旭日图总览环上的真实扇区色(DaisyDisk 式图例):
                 // 列表顺序就是环上角度顺序,色相沿列表自然递进
                 Circle()
-                    .fill(SunburstPalette.categoryColor(category, groups: model.visibleGroups))
+                    .fill(SunburstPalette.categoryColor(
+                        category, groups: model.visibleGroups,
+                        light: colorScheme == .light))
                     .frame(width: 8, height: 8)
 
                 Text(category.displayName)
@@ -897,7 +914,7 @@ private struct RuleDetailPanel: View {
                             pendingDelete = item
                         } label: {
                             Image(systemName: "trash")
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(Color.secondary)
                         }
                         .buttonStyle(.borderless)
                         .disabled(model.pruningTarget != nil)
@@ -992,7 +1009,7 @@ private struct RuleDetailPanel: View {
                 } label: {
                     Image(systemName: "magnifyingglass")
                         .font(.system(size: 12))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color.secondary)
                 }
                 .buttonStyle(.borderless)
                 .help(L("在 Finder 中显示"))
@@ -1004,7 +1021,7 @@ private struct RuleDetailPanel: View {
 
                 Button(action: onDelete) {
                     Image(systemName: "trash")
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color.secondary)
                 }
                 .buttonStyle(.borderless)
                 .help(L("删除 \(entry.displayName)"))
@@ -1131,7 +1148,7 @@ private struct RuleDetailPanel: View {
                     Text(info.branch ?? L("无分支"))
                         .font(.caption2)
                         .padding(.horizontal, 5).padding(.vertical, 1.5)
-                        .background(Color.white.opacity(0.08), in: Capsule())
+                        .background(Theme.badgeFill, in: Capsule())
                         .foregroundStyle(info.branch == nil ? .orange : .secondary)
                         .help(info.branch == nil
                               ? L("游离检出:HEAD 直接指着某个提交,没有分支拴着它")
@@ -1169,7 +1186,7 @@ private struct RuleDetailPanel: View {
             } label: {
                 Image(systemName: "magnifyingglass")
                     .font(.system(size: 12))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color.secondary)
             }
             .buttonStyle(.borderless)
             .help(L("在 Finder 中显示"))
@@ -1186,7 +1203,7 @@ private struct RuleDetailPanel: View {
                     pendingWorktreeDelete = info
                 } label: {
                     Image(systemName: "trash")
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color.secondary)
                 }
                 .buttonStyle(.borderless)
                 .disabled(model.removingWorktreeID != nil)
@@ -1238,7 +1255,7 @@ private struct RuleDetailPanel: View {
     private func maintenanceCard(_ command: MaintenanceCommand) -> some View {
         HStack(alignment: .center, spacing: 12) {
             Image(systemName: "terminal.fill")
-                .foregroundStyle(.teal)
+                .foregroundStyle(Theme.accentA)
             VStack(alignment: .leading, spacing: 2) {
                 Text(command.command)
                     .font(.system(.callout, design: .monospaced).weight(.medium))
@@ -1503,7 +1520,7 @@ private struct DetailEntryRow: View {
                         .foregroundStyle(
                             selected
                                 ? AnyShapeStyle(Theme.accentGradient)
-                                : AnyShapeStyle(.secondary.opacity(0.5)))
+                                : AnyShapeStyle(Color.secondary.opacity(0.5)))
                         .frame(width: 18)
                 } else {
                     Image(systemName: "circle.fill")
@@ -1523,7 +1540,7 @@ private struct DetailEntryRow: View {
                 } label: {
                     Image(systemName: "magnifyingglass")
                         .font(.system(size: 12))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color.secondary)
                 }
                 .buttonStyle(.borderless)
                 .help(L("在 Finder 中显示"))
@@ -1536,7 +1553,7 @@ private struct DetailEntryRow: View {
                 if let onDelete {
                     Button(action: onDelete) {
                         Image(systemName: "trash")
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Color.secondary)
                     }
                     .buttonStyle(.borderless)
                     .help(L("删除 \(entry.displayName)"))
@@ -1555,7 +1572,7 @@ private struct DetailEntryRow: View {
             }
             .allowsHitTesting(false)
         }
-        .background(hovering ? Color.white.opacity(0.04) : .clear)
+        .background(hovering ? Theme.rowHover : .clear)
         .onHover { hovering = $0 }
         .contextMenu {
             Button(L("在 Finder 中显示")) {

@@ -21,6 +21,16 @@ enum BrandIcon {
         "rt.edge-cache": "edge", "rt.firefox-cache": "firefox",
     ]
 
+    /// fetch-brand-icons.py 里颜色覆盖为白色的单色 logo(纯黑原版在深空底上
+    /// 看不见才换的)。浅色外观下白 logo 贴白底同样隐形,要走模板着色。
+    private static let monochromeAssets: Set<String> = [
+        "uv", "cargo", "gradle", "maven", "puppeteer", "ollama", "codex", "arc",
+    ]
+
+    static func isMonochrome(_ rule: CleanRule) -> Bool {
+        monochromeAssets.contains(assets[rule.id] ?? "")
+    }
+
     static func image(for rule: CleanRule) -> NSImage? {
         guard let asset = assets[rule.id] else { return nil }
         if let cached = cache[asset] { return cached }
@@ -36,16 +46,23 @@ struct RuleIconTile: View {
     let rule: CleanRule
     let size: CGFloat
 
+    @Environment(\.colorScheme) private var colorScheme
+
     var body: some View {
         let style = RuleStyle.style(for: rule)
         if let brand = BrandIcon.image(for: rule) {
             // 品牌 logo 裸放,不加底板(深色 logo 已换白色单色版)。
+            // 白色单色版在浅色外观下按模板着成标签色,否则白贴白隐形;
+            // 彩色官方 logo 两种外观都保持原样。
             // PNG 由 scripts/fetch-brand-icons.py 生成:内容已居中且留好边距,
             // 这里不要再叠 padding,否则各 logo 视觉大小会被二次压缩。
+            let tinted = BrandIcon.isMonochrome(rule) && colorScheme == .light
             Image(nsImage: brand)
+                .renderingMode(tinted ? .template : .original)
                 .resizable()
                 .interpolation(.high)
                 .scaledToFit()
+                .foregroundStyle(.primary)
                 .frame(width: size, height: size)
         } else {
             // 系统类图标:统一系统蓝圆角块 + 白字形(macOS 系统设置的标准样式)

@@ -48,9 +48,23 @@ private enum SunburstDraw {
     }
 
     /// DaisyDisk 式配色:内环最饱和鲜亮,越外越浅;选中变鲜艳,灰色留给「较小/其他」。
-    static func fillColor(for seg: Segment, hovered: Bool) -> Color {
+    /// Canvas 里的颜色是即时算的,不走 NSColor 动态解析,亮/暗两套在这里分叉:
+    /// 暗底靠提亮突出(brightness → 1.0),亮底反过来靠加深压住白底。
+    static func fillColor(for seg: Segment, hovered: Bool, light: Bool) -> Color {
         guard let hue = seg.hue else {
+            if light { return Color(white: hovered ? 0.55 : 0.68) }
             return Color(white: hovered ? 0.62 : 0.42)
+        }
+        if light {
+            if seg.active {
+                return Color(hue: hue, saturation: 0.85, brightness: 0.72)
+            }
+            if hovered {
+                return Color(hue: hue, saturation: 0.72, brightness: 0.80)
+            }
+            let saturation = [0.60, 0.52, 0.46][seg.depth]
+            let brightness = [0.80, 0.84, 0.88][seg.depth]
+            return Color(hue: hue, saturation: saturation, brightness: brightness)
         }
         if seg.active {
             return Color(hue: hue, saturation: 0.78, brightness: 1.0)
@@ -62,6 +76,12 @@ private enum SunburstDraw {
         let brightness = [0.94, 0.97, 1.0][seg.depth]
         return Color(hue: hue, saturation: saturation, brightness: brightness)
     }
+
+    /// 外环塔状纹理的砖缝色:贴近各自背景,像被背景「切开」。
+    static func notchColor(light: Bool) -> Color {
+        light ? Color(red: 0.91, green: 0.93, blue: 0.96)
+              : Color(red: 0.10, green: 0.10, blue: 0.11)
+    }
 }
 
 // MARK: - 带补间的画布(Animatable 驱动角度/半径插值)
@@ -71,6 +91,7 @@ private struct MorphCanvas: View, Animatable {
     let from: [Segment]
     let to: [Segment]
     let hoverID: String?
+    let light: Bool
 
     var animatableData: Double {
         get { progress }
@@ -96,7 +117,7 @@ private struct MorphCanvas: View, Animatable {
                 let path = SunburstDraw.arcPath(
                     center: center, rInner: rIn, rOuter: rOut,
                     start: start + inset, end: end - inset)
-                let fill = SunburstDraw.fillColor(for: seg, hovered: hovered)
+                let fill = SunburstDraw.fillColor(for: seg, hovered: hovered, light: light)
 
                 if settled && (seg.active || hovered) {
                     context.drawLayer { layer in
@@ -116,7 +137,7 @@ private struct MorphCanvas: View, Animatable {
                         line.addArc(center: center, radius: radius * notch,
                                     startAngle: .radians(start + inset),
                                     endAngle: .radians(end - inset), clockwise: false)
-                        context.stroke(line, with: .color(Color(red: 0.02, green: 0.02, blue: 0.05)),
+                        context.stroke(line, with: .color(SunburstDraw.notchColor(light: light)),
                                        lineWidth: 2)
                         notch += 0.14
                     }
@@ -218,9 +239,10 @@ enum SunburstPalette {
     }
 
     /// 分类在总览环上的实际扇区色。饱和度/亮度取
-    /// SunburstDraw.fillColor 的 depth 0 数值,改那边要同步这里。
+    /// SunburstDraw.fillColor 的 depth 0 数值(亮/暗各一套),改那边要同步这里。
     static func categoryColor(_ category: CleanRule.Category,
-                              groups: [VisibleGroup]) -> Color {
+                              groups: [VisibleGroup],
+                              light: Bool) -> Color {
         let total = groups.reduce(Int64(0)) { $0 + $1.total }
         guard total > 0 else { return .teal }
         let offset = dominantHueOffset(groups: groups, total: total)
@@ -229,7 +251,8 @@ enum SunburstPalette {
             let sweep = Double(group.total) / Double(total) * 2 * .pi
             if group.category == category {
                 return Color(hue: positionHue(angle, angle + sweep, offset: offset),
-                             saturation: 0.52, brightness: 0.94)
+                             saturation: light ? 0.60 : 0.52,
+                             brightness: light ? 0.80 : 0.94)
             }
             angle += sweep
         }
@@ -248,6 +271,7 @@ struct SunburstView: View {
     @State private var morphFrom: [Segment] = []
     @State private var morphProgress: Double = 1.0
     @State private var centerLabelNaturalWidth: CGFloat = 0
+    @Environment(\.colorScheme) private var colorScheme
 
     private func positionHue(_ start: Double, _ end: Double, offset: Double = 0) -> Double {
         SunburstPalette.positionHue(start, end, offset: offset)
@@ -485,7 +509,8 @@ struct SunburstView: View {
                     progress: morphProgress,
                     from: morphFrom,
                     to: segs,
-                    hoverID: hoverSegmentID)
+                    hoverID: hoverSegmentID,
+                    light: colorScheme == .light)
                 centerLabel
                     .fixedSize()
                     .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) {
