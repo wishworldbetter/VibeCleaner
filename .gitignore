@@ -7,3 +7,5 @@ xcuserdata/
 __pycache__/
 *.pyc
 dist/
+.playwright-mcp/
+website/*.dmg

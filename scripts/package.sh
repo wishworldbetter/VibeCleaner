@@ -15,7 +15,7 @@
 #
 # 环境变量覆盖:
 #   SIGN_IDENTITY   签名身份,默认自动挑第一张 Developer ID Application
-#   BUNDLE_ID       默认 com.xsoul.VibeCleaner
+#   BUNDLE_ID       默认 com.xx.vibecleaner
 #   NOTARY_PROFILE  notarytool 钥匙串凭据名,默认 vibecleaner-notary
 #   VERSION         版本号,默认 1.0.0
 
@@ -26,8 +26,8 @@ ROOT="$PWD"
 
 APP_NAME="VibeCleaner"
 EXECUTABLE="VibeCleaner"
-BUNDLE_ID="${BUNDLE_ID:-com.xsoul.VibeCleaner}"
-NOTARY_PROFILE="${NOTARY_PROFILE:-vibecleaner-notary}"
+BUNDLE_ID="${BUNDLE_ID:-com.xx.vibecleaner}"
+NOTARY_PROFILE="${NOTARY_PROFILE:-claudecodex-notary}"
 VERSION="${VERSION:-1.0.0}"
 BUILD_NUMBER="$(git rev-list --count HEAD 2>/dev/null || echo 1)"
 MIN_MACOS="15.0"
