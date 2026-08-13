@@ -593,6 +593,8 @@ private struct RuleDetailPanel: View {
     @State private var pendingDelete: DockerItem?
     @State private var pendingModelDelete: ScanEntry?
     @State private var pendingSessionDelete: ScanEntry?
+    @State private var selectedSessionIDs: Set<String> = []
+    @State private var confirmBatchSessionDelete = false
     @State private var entriesExpanded = false
     @State private var pendingWorktreeDelete: WorktreeInfo?
     @State private var imagesExpanded = true
@@ -679,6 +681,7 @@ private struct RuleDetailPanel: View {
         }
         .task(id: rule.id) {
             entriesExpanded = false
+            selectedSessionIDs = []
             // docker system df 要好几秒,扫描时不跑;进这一页才拉分解和清单
             if rule.id == "tool.orbstack" {
                 model.refineOrbStackIfNeeded()
@@ -938,9 +941,52 @@ private struct RuleDetailPanel: View {
         rule.id == "code.claude-sessions" || rule.id == "code.codex-sessions"
     }
 
-    /// 最大的会话 Top 10:会话规则的二级视角(单份 jsonl 粒度),逐份删。
+    /// 「最大的会话」里已勾选的条目(顺带过滤掉刷新后不复存在的 id)。
+    private var selectedTopSessions: [ScanEntry] {
+        (model.topSessions ?? []).filter { selectedSessionIDs.contains($0.id) }
+    }
+
+    private var selectedTopSessionBytes: Int64 {
+        selectedTopSessions.reduce(0) { $0 + $1.size }
+    }
+
+    /// 最大的会话 Top 10:会话规则的二级视角(单份 jsonl 粒度),
+    /// 可逐份删,也可勾选批量删。选择条独立一行悬在卡片上方,
+    /// 与上方条目卡的选择条同款(默认全不选)。
     private var topSessionsCard: some View {
-        VStack(alignment: .leading, spacing: 0) {
+        VStack(alignment: .leading, spacing: 10) {
+            if let sessions = model.topSessions, !sessions.isEmpty {
+                let allSelected = sessions.allSatisfy { selectedSessionIDs.contains($0.id) }
+                HStack {
+                    Button(allSelected ? L("取消全选") : L("全选")) {
+                        selectedSessionIDs = allSelected ? [] : Set(sessions.map(\.id))
+                    }
+                    if !selectedTopSessions.isEmpty {
+                        Button(L("删除所选"), role: .destructive) {
+                            confirmBatchSessionDelete = true
+                        }
+                    }
+                    Spacer()
+                    Text(L("已选 \(selectedTopSessions.count)/\(sessions.count) 项 · \(Formatting.bytes(selectedTopSessionBytes))"))
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .monospacedDigit()
+                }
+                .confirmationDialog(
+                    L("删除所选 \(selectedTopSessions.count) 个会话,共 \(Formatting.bytes(selectedTopSessionBytes))?"),
+                    isPresented: $confirmBatchSessionDelete
+                ) {
+                    Button(L("删除"), role: .destructive) {
+                        model.deleteSessionFiles(selectedTopSessions, ruleID: rule.id)
+                        selectedSessionIDs = []
+                    }
+                    Button(L("取消"), role: .cancel) {}
+                } message: {
+                    Text(L("将所选会话文件移到废纸篓;之后无法在对应工具里 resume 这些对话。"))
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 8) {
                 Text(L("最大的会话")).font(.headline)
                 Spacer()
@@ -952,87 +998,109 @@ private struct RuleDetailPanel: View {
             if let sessions = model.topSessions, !sessions.isEmpty {
                 VStack(spacing: 0) {
                     ForEach(sessions) { entry in
-                        TopSessionRow(entry: entry) {
-                            pendingSessionDelete = entry
-                        }
+                        TopSessionRow(
+                            entry: entry,
+                            selected: selectedSessionIDs.contains(entry.id),
+                            onToggle: {
+                                if selectedSessionIDs.contains(entry.id) {
+                                    selectedSessionIDs.remove(entry.id)
+                                } else {
+                                    selectedSessionIDs.insert(entry.id)
+                                }
+                            },
+                            onDelete: { pendingSessionDelete = entry })
                         if entry.id != sessions.last?.id {
-                            Divider()
+                            Divider().padding(.leading, 30)
                         }
                     }
                 }
                 .padding(.top, 8)
             }
-        }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
-        .background(Theme.card)
-        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .stroke(Theme.cardStroke))
-        .confirmationDialog(
-            L("删除 \(pendingSessionDelete?.displayName ?? "")?"),
-            isPresented: Binding(
-                get: { pendingSessionDelete != nil },
-                set: { if !$0 { pendingSessionDelete = nil } }
-            )
-        ) {
-            Button(L("删除"), role: .destructive) {
-                if let entry = pendingSessionDelete {
-                    model.deleteSessionFile(entry, ruleID: rule.id)
-                }
-                pendingSessionDelete = nil
             }
-            Button(L("取消"), role: .cancel) { pendingSessionDelete = nil }
-        } message: {
-            Text(L("将该会话文件移到废纸篓;之后无法在对应工具里 resume 这份对话。"))
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            .background(Theme.card)
+            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .stroke(Theme.cardStroke))
+            .confirmationDialog(
+                L("删除 \(pendingSessionDelete?.displayName ?? "")?"),
+                isPresented: Binding(
+                    get: { pendingSessionDelete != nil },
+                    set: { if !$0 { pendingSessionDelete = nil } }
+                )
+            ) {
+                Button(L("删除"), role: .destructive) {
+                    if let entry = pendingSessionDelete {
+                        model.deleteSessionFile(entry, ruleID: rule.id)
+                    }
+                    pendingSessionDelete = nil
+                }
+                Button(L("取消"), role: .cancel) { pendingSessionDelete = nil }
+            } message: {
+                Text(L("将该会话文件移到废纸篓;之后无法在对应工具里 resume 这份对话。"))
+            }
         }
     }
 
-    /// 「最大的会话」单行:悬停浮现 Finder 放大镜,垃圾桶删单份。
+    /// 「最大的会话」单行:点行勾选,悬停浮现 Finder 放大镜,垃圾桶删单份。
     private struct TopSessionRow: View {
         let entry: ScanEntry
+        let selected: Bool
+        let onToggle: () -> Void
         let onDelete: () -> Void
 
         @State private var hovering = false
 
         var body: some View {
-            HStack(spacing: 12) {
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(entry.displayName).lineLimit(1)
-                    Text(entry.url.lastPathComponent)
-                        .font(.caption)
-                        .foregroundStyle(.tertiary)
-                        .lineLimit(1)
+            Button(action: onToggle) {
+                HStack(spacing: 12) {
+                    Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                        .font(.system(size: 15))
+                        .foregroundStyle(
+                            selected
+                                ? AnyShapeStyle(Theme.accentGradient)
+                                : AnyShapeStyle(Color.secondary.opacity(0.5)))
+                        .frame(width: 18)
+
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(entry.displayName).lineLimit(1)
+                        Text(entry.url.lastPathComponent)
+                            .font(.caption)
+                            .foregroundStyle(.tertiary)
+                            .lineLimit(1)
+                    }
+                    .help(entry.url.path)
+
+                    Spacer(minLength: 12)
+
+                    Button {
+                        NSWorkspace.shared.activateFileViewerSelecting([entry.url])
+                    } label: {
+                        Image(systemName: "magnifyingglass")
+                            .font(.system(size: 12))
+                            .foregroundStyle(Color.secondary)
+                    }
+                    .buttonStyle(.borderless)
+                    .help(L("在 Finder 中显示"))
+                    .opacity(hovering ? 1 : 0)
+
+                    Text(Formatting.bytes(entry.size))
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+
+                    Button(action: onDelete) {
+                        Image(systemName: "trash")
+                            .foregroundStyle(Color.secondary)
+                    }
+                    .buttonStyle(.borderless)
+                    .help(L("删除 \(entry.displayName)"))
                 }
-                .help(entry.url.path)
-
-                Spacer(minLength: 12)
-
-                Button {
-                    NSWorkspace.shared.activateFileViewerSelecting([entry.url])
-                } label: {
-                    Image(systemName: "magnifyingglass")
-                        .font(.system(size: 12))
-                        .foregroundStyle(Color.secondary)
-                }
-                .buttonStyle(.borderless)
-                .help(L("在 Finder 中显示"))
-                .opacity(hovering ? 1 : 0)
-
-                Text(Formatting.bytes(entry.size))
-                    .monospacedDigit()
-                    .foregroundStyle(.secondary)
-
-                Button(action: onDelete) {
-                    Image(systemName: "trash")
-                        .foregroundStyle(Color.secondary)
-                }
-                .buttonStyle(.borderless)
-                .help(L("删除 \(entry.displayName)"))
+                .padding(.vertical, 6)
+                .contentShape(Rectangle())
             }
-            .padding(.vertical, 6)
-            .contentShape(Rectangle())
+            .buttonStyle(.plain)
             .onHover { hovering = $0 }
         }
     }

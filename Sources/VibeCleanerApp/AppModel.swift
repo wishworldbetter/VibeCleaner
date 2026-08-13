@@ -449,9 +449,11 @@ final class AppModel {
         }
     }
 
-    /// 删单份会话文件(挪废纸篓),完成后重扫该规则并刷新榜单。
+    /// 删单份会话文件(挪废纸篓)。行先带动画从榜单抽掉(乐观更新),
+    /// 文件操作后台跟进,完事静默校准——失败时行会自己回来。
     func deleteSessionFile(_ entry: ScanEntry, ruleID: String) {
         let name = entry.displayName
+        withAnimation(.snappy) { topSessions?.removeAll { $0.id == entry.id } }
         Task {
             let succeeded = await Task.detached(priority: .userInitiated) {
                 AgentSessions.remove(entry.url)
@@ -460,8 +462,39 @@ final class AppModel {
                 ? .cleaned(bytes: entry.size, toTrash: true, failures: 0)
                 : .claudeSessionsDeleteFailed(name: name)
             rescanRules([ruleID])
-            loadTopSessions(for: ruleID)
+            await refreshTopSessions(for: ruleID)
         }
+    }
+
+    /// 批量删会话文件(挪废纸篓),整批完成后只重扫并静默刷新一次。
+    func deleteSessionFiles(_ entries: [ScanEntry], ruleID: String) {
+        guard !entries.isEmpty else { return }
+        let ids = Set(entries.map(\.id))
+        withAnimation(.snappy) { topSessions?.removeAll { ids.contains($0.id) } }
+        Task {
+            let result = await Task.detached(priority: .userInitiated) {
+                var failures = 0
+                var bytes: Int64 = 0
+                for entry in entries {
+                    if AgentSessions.remove(entry.url) { bytes += entry.size } else { failures += 1 }
+                }
+                return (failures: failures, bytes: bytes)
+            }.value
+            lastSummary = .cleaned(bytes: result.bytes, toTrash: true, failures: result.failures)
+            rescanRules([ruleID])
+            await refreshTopSessions(for: ruleID)
+        }
+    }
+
+    /// 静默刷新榜单:不像 loadTopSessions 那样先清空(整卡会闪白再重排),
+    /// 拉完直接替换,行级增删由动画交代。
+    private func refreshTopSessions(for ruleID: String) async {
+        let entries = await Task.detached(priority: .userInitiated) {
+            ruleID == "code.claude-sessions"
+                ? AgentSessions.largestClaudeSessions()
+                : AgentSessions.largestCodexSessions()
+        }.value
+        withAnimation(.snappy) { topSessions = entries }
     }
 
     /// 清一个项目的 Claude 会话(只删 jsonl,保留 memory/),完成后重扫。

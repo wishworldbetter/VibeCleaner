@@ -622,6 +622,50 @@
         }
       }
     },
+    "删除所选": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delete Selected"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "删除所选"
+          }
+        }
+      }
+    },
+    "删除所选 %lld 个会话,共 %@?": {
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Delete %lld selected session (%@)?"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Delete %lld selected sessions (%@)?"
+                }
+              }
+            }
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "删除所选 %lld 个会话,共 %@?"
+          }
+        }
+      }
+    },
     "删除未使用数据卷": {
       "localizations": {
         "en": {
@@ -842,6 +886,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "外观"
+          }
+        }
+      }
+    },
+    "将所选会话文件移到废纸篓;之后无法在对应工具里 resume 这些对话。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Move the selected session files to Trash. You won't be able to resume these conversations afterwards."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "将所选会话文件移到废纸篓;之后无法在对应工具里 resume 这些对话。"
           }
         }
       }
