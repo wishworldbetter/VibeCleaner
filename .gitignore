@@ -10,3 +10,4 @@ dist/
 .playwright-mcp/
 website/*.dmg
 website/*.zip
+website/*.delta
