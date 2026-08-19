@@ -206,15 +206,23 @@ if [ "$DO_NOTARIZE" = 1 ]; then
     echo "→ $ZIP"
 
     # ── Sparkle appcast ───────────────────────────────────────────────────
-    # dist/updates 存历代更新 zip,generate_appcast 用钥匙串里的私钥
-    # (account=VibeCleaner)给每个包算 EdDSA 签名,写出 appcast.xml;
-    # 发版时把新 zip + appcast.xml 一起拷进 website/ 部署。
+    # dist/updates 存历代更新 zip,generate_appcast 给每个包算 EdDSA 签名,
+    # 写出 appcast.xml;发版时把新 zip + appcast.xml 一起拷进 website/ 部署。
+    # 私钥优先读本地密钥文件(generate_keys -x 导出的,免得每次发版都弹
+    # 钥匙串授权框);文件不在了回退钥匙串(account=VibeCleaner)。
     step "生成 appcast"
     UPDATES="$DIST/updates"
     mkdir -p "$UPDATES"
     cp -f "$ZIP" "$UPDATES/"
+    ED_KEY_FILE="${ED_KEY_FILE:-$HOME/.config/vibecleaner/sparkle_eddsa_key}"
+    if [ -f "$ED_KEY_FILE" ]; then
+        KEY_ARGS=(--ed-key-file "$ED_KEY_FILE")
+    else
+        echo "⚠️  没找到 $ED_KEY_FILE,回退钥匙串(会弹授权框)"
+        KEY_ARGS=(--account VibeCleaner)
+    fi
     "$SPARKLE_DIR/bin/generate_appcast" \
-        --account VibeCleaner \
+        "${KEY_ARGS[@]}" \
         --download-url-prefix "https://vibecleaner.app/" \
         "$UPDATES"
     echo "→ $UPDATES/appcast.xml"
