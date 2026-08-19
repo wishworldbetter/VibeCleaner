@@ -3,6 +3,19 @@
     <channel>
         <title>VibeCleaner</title>
         <item>
+            <title>1.2.3</title>
+            <pubDate>Wed, 19 Aug 2026 21:26:30 +0800</pubDate>
+            <sparkle:version>56</sparkle:version>
+            <sparkle:shortVersionString>1.2.3</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
+            <enclosure url="https://vibecleaner.app/VibeCleaner-1.2.3.zip" length="5092461" type="application/octet-stream" sparkle:edSignature="L0Z5MELb8gwWyTpRDqvG1VUEa2aKKeE0vSUa7Iwm509BvKxQrnpKLDoMaiKVvAnLyUn4ceXTki6QmxFBR0VQDA=="/>
+            <sparkle:deltas>
+                <enclosure url="https://vibecleaner.app/VibeCleaner56-54.delta" sparkle:deltaFrom="54" length="211718" type="application/octet-stream" sparkle:deltaFromSparkleExecutableSize="977808" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,uk" sparkle:edSignature="oV5Gw9hHD+sfn9h0bM0SUhDKv+Evfk9DbikoqgTuasiMwYSEBsC5ILAurr5ZtauOVXnQ04DYjIapJL31jdrHBA=="/>
+                <enclosure url="https://vibecleaner.app/VibeCleaner56-51.delta" sparkle:deltaFrom="51" length="338810" type="application/octet-stream" sparkle:deltaFromSparkleExecutableSize="977808" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,uk" sparkle:edSignature="opRmT3vHuYLdh+44DyHgJrxxWB+Ib7t+eBPztfSMit5ZiUHeGPchG04ORqkHqa39mbKfgu+0Eyb9edj09aGmDw=="/>
+                <enclosure url="https://vibecleaner.app/VibeCleaner56-49.delta" sparkle:deltaFrom="49" length="387242" type="application/octet-stream" sparkle:deltaFromSparkleExecutableSize="977808" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,uk" sparkle:edSignature="WhjLnI65nZKUWegspfaizxjEJk+tZBR6Qt2j+47EtCy3L5st3PpN2np9A6drBwOCQ4VxuFa2eW+m5wHzYUxfCQ=="/>
+            </sparkle:deltas>
+        </item>
+        <item>
             <title>1.2.2</title>
             <pubDate>Wed, 19 Aug 2026 21:15:00 +0800</pubDate>
             <sparkle:version>54</sparkle:version>
@@ -24,14 +37,6 @@
             <sparkle:deltas>
                 <enclosure url="https://vibecleaner.app/VibeCleaner51-49.delta" sparkle:deltaFrom="49" length="270658" type="application/octet-stream" sparkle:deltaFromSparkleExecutableSize="977808" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,uk" sparkle:edSignature="M4mqOSqOAlm7OQzZ7iT9TCTN9yCXVodlXmJE7H9uuI9rfMVCiwdMstEjl9OdEUQHLkMdta8bWaGssGihElOyBQ=="/>
             </sparkle:deltas>
-        </item>
-        <item>
-            <title>1.2.0</title>
-            <pubDate>Thu, 13 Aug 2026 00:15:13 +0800</pubDate>
-            <sparkle:version>49</sparkle:version>
-            <sparkle:shortVersionString>1.2.0</sparkle:shortVersionString>
-            <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
-            <enclosure url="https://vibecleaner.app/VibeCleaner-1.2.0.zip" length="5031693" type="application/octet-stream" sparkle:edSignature="RvYJzTb6lsBhqSl2RHEVzCMaU57crXcs3jPnRe2ff3uDM/d8tpzaPXhu6i6J4mX2pN/btJI6ed+AC3QHbxeuAQ=="/>
         </item>
     </channel>
 </rss>
