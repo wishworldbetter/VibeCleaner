@@ -626,7 +626,8 @@ private struct RuleDetailPanel: View {
                 backRow
                 header
 
-                if rule.id == "tool.orbstack" && model.isRefiningOrbStack {
+                // 屏上已有分解时 refine 是原位对账,不再顶出加载横幅挤跳布局
+                if rule.id == "tool.orbstack" && model.isRefiningOrbStack && !hasDockerBreakdown {
                     orbStackLoadingBanner
                 } else if rule.id == "tool.orbstack" && !hasDockerBreakdown {
                     orbStackOffBanner

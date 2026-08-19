@@ -160,6 +160,14 @@ public struct DockerInventory: Sendable {
     public let images: [DockerItem]
     public let containers: [DockerItem]
     public let volumes: [DockerItem]
+
+    /// 单项删除成功后先把该行从屏上清单移掉(行级动画),再由后台重拉对账。
+    public func removing(_ item: DockerItem) -> DockerInventory {
+        DockerInventory(
+            images: images.filter { $0.id != item.id },
+            containers: containers.filter { $0.id != item.id },
+            volumes: volumes.filter { $0.id != item.id })
+    }
 }
 
 /// `docker system df -v`:逐个列出镜像/容器/数据卷(名字 + 大小)。

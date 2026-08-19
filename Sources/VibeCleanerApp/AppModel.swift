@@ -193,7 +193,18 @@ final class AppModel {
     }
 
     /// 扫描结果原位落位:已有该规则则替换,否则追加(避免整屏清空闪烁)。
+    /// OrbStack 特例:重扫产出的只有裸盘文件,若屏上已是 docker 分解,直接替换
+    /// 会让详情页塌回加载态几秒(分解卡片全卸再重建)。此时先暂存新盘面,
+    /// 等 refine 拿到新分解后一次性原位替换,页面全程不塌。
     private func apply(_ result: RuleScanResult) {
+        if result.rule.id == "tool.orbstack",
+           let existing = results.first(where: { $0.rule.id == result.rule.id }),
+           existing.entries.contains(where: { $0.url.path.contains("/docker/") }),
+           !result.entries.contains(where: { $0.url.path.contains("/docker/") }) {
+            pendingOrbStackDiskEntries = result.entries
+            refineOrbStackIfNeeded()
+            return
+        }
         withAnimation(.snappy) {
             if let index = results.firstIndex(where: { $0.rule.id == result.rule.id }) {
                 results[index] = result
@@ -351,25 +362,34 @@ final class AppModel {
     /// 两者总量只差 0.25 GB(镜像/卷的逻辑大小 vs 稀疏镜像文件的实占),星图不受影响。
     var isRefiningOrbStack = false
 
+    /// 重扫暂存的裸盘条目(此时屏上还是旧分解),refine 完成时一并替换。
+    private var pendingOrbStackDiskEntries: [ScanEntry]?
+
     func refineOrbStackIfNeeded(force: Bool = false) {
         guard !isRefiningOrbStack,
-              let current = results.first(where: { $0.rule.id == "tool.orbstack" }),
-              !current.entries.isEmpty else { return }
+              let current = results.first(where: { $0.rule.id == "tool.orbstack" }) else { return }
         let hasBreakdown = current.entries.contains { $0.url.path.contains("/docker/") }
-        guard force || !hasBreakdown else { return }
+        // 分解伪条目不能当盘面基数(base 会算错),没有暂存就取屏上的裸盘条目
+        let diskEntries = pendingOrbStackDiskEntries
+            ?? current.entries.filter { !$0.url.path.contains("/docker/") }
+        guard !diskEntries.isEmpty else { return }
+        guard force || !hasBreakdown || pendingOrbStackDiskEntries != nil else { return }
 
-        let diskEntries = current.entries
         isRefiningOrbStack = true
         Task {
             defer { isRefiningOrbStack = false }
-            guard let refined = await Task.detached(priority: .utility, operation: {
+            let refined = await Task.detached(priority: .utility, operation: {
                 OrbStackRefresher.refinedEntries(diskEntries: diskEntries)
-            }).value else { return }
+            }).value
 
-            if let index = results.firstIndex(where: { $0.rule.id == "tool.orbstack" }) {
-                withAnimation(.snappy) {
-                    results[index] = RuleScanResult(rule: results[index].rule, entries: refined)
-                }
+            // 拉分解失败(daemon 忙/已退出)就退回裸盘条目,别让暂存悬空
+            let replacement = refined ?? pendingOrbStackDiskEntries
+            pendingOrbStackDiskEntries = nil
+            guard let replacement,
+                  let index = results.firstIndex(where: { $0.rule.id == "tool.orbstack" })
+            else { return }
+            withAnimation(.snappy) {
+                results[index] = RuleScanResult(rule: results[index].rule, entries: replacement)
             }
         }
     }
@@ -378,14 +398,15 @@ final class AppModel {
         guard force || dockerInventory == nil, !isLoadingInventory else { return }
         isLoadingInventory = true
         Task {
-            dockerInventory = await Task.detached(priority: .userInitiated) {
+            let fetched = await Task.detached(priority: .userInitiated) {
                 DockerInventoryLister.fetch()
             }.value
+            withAnimation(.snappy) { dockerInventory = fetched }
             isLoadingInventory = false
         }
     }
 
-    /// 删除单个 Docker 镜像/容器/数据卷,完成后刷新清单与总量。
+    /// 删除单个 Docker 镜像/容器/数据卷:该行立刻动画移除,清单与总量后台对账。
     func deleteDockerItem(_ item: DockerItem) {
         guard pruningTarget == nil else { return }
         Task {
@@ -395,6 +416,9 @@ final class AppModel {
             lastSummary = succeeded
                 ? .dockerItemDeleted(name: item.name, bytes: item.size)
                 : .dockerItemDeleteFailed(name: item.name)
+            if succeeded, let inventory = dockerInventory {
+                withAnimation(.snappy) { dockerInventory = inventory.removing(item) }
+            }
             loadDockerInventory(force: true)
             rescanRules(["tool.orbstack", "tool.docker"])
         }
