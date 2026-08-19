@@ -153,13 +153,13 @@
               "one": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "%lld uncommitted change"
+                  "value": "%lld uncommitted"
                 }
               },
               "other": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "%lld uncommitted changes"
+                  "value": "%lld uncommitted"
                 }
               }
             }
@@ -778,6 +778,22 @@
         }
       }
     },
+    "可安全删除 %lld 个 · %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld safe to remove · %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "可安全删除 %lld 个 · %@"
+          }
+        }
+      }
+    },
     "可清理": {
       "localizations": {
         "en": {
@@ -1358,6 +1374,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "最大的会话"
+          }
+        }
+      }
+    },
+    "有丢失风险 %lld 个 · %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld at risk · %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "有丢失风险 %lld 个 · %@"
           }
         }
       }

@@ -600,6 +600,8 @@ private struct RuleDetailPanel: View {
     @State private var imagesExpanded = true
     @State private var containersExpanded = false
     @State private var volumesExpanded = true
+    // 星图扇区色要按亮/暗分别解析(Canvas 不走 NSColor 动态色),列表图例同理
+    @Environment(\.colorScheme) private var colorScheme
 
     private var rule: CleanRule { result.rule }
     private var style: RuleStyle { RuleStyle.style(for: rule) }
@@ -1122,11 +1124,18 @@ private struct RuleDetailPanel: View {
                     description: Text(L("会话库里的主仓都没有登记 worktree")))
                     .padding(.top, 40)
             } else {
-                // 树形:主仓为 base,其派生 worktree 缩进列出
+                // 树形:主仓为 base,其派生 worktree 缩进列出。
+                // 行首圆点/行底占比条取左侧星图对应扇区的真实颜色(DaisyDisk 式逐行图例)
                 let groups = worktreeGroups(list)
+                let colors = SunburstPalette.entryColors(
+                    for: result, light: colorScheme == .light)
+                let maxSize = list.compactMap(\.size).max() ?? 0
                 VStack(alignment: .leading, spacing: 12) {
+                    worktreeSummary(list)
                     ForEach(groups, id: \.repoPath) { group in
-                        worktreeRepoCard(repoPath: group.repoPath, items: group.items)
+                        worktreeRepoCard(
+                            repoPath: group.repoPath, items: group.items,
+                            colors: colors, maxSize: maxSize)
                     }
                 }
                 .confirmationDialog(
@@ -1165,8 +1174,40 @@ private struct RuleDetailPanel: View {
         items.reduce(Int64(0)) { $0 + ($1.size ?? 0) }
     }
 
+    /// 统计条:安全 / 有风险各多少个多大——「现在就能拿回多少」不用逐行数。
+    private func worktreeSummary(_ list: [WorktreeInfo]) -> some View {
+        let safe = list.filter { !$0.isRisky }
+        let risky = list.filter(\.isRisky)
+        return HStack(spacing: 8) {
+            if !safe.isEmpty {
+                summaryChip(
+                    L("可安全删除 \(safe.count) 个 · \(Formatting.bytes(worktreeTotal(safe)))"),
+                    .green)
+            }
+            if !risky.isEmpty {
+                summaryChip(
+                    L("有丢失风险 \(risky.count) 个 · \(Formatting.bytes(worktreeTotal(risky)))"),
+                    .orange)
+            }
+        }
+    }
+
+    private func summaryChip(_ text: String, _ color: Color) -> some View {
+        Text(text)
+            .font(.caption.weight(.medium))
+            .monospacedDigit()
+            .lineLimit(1)
+            .padding(.horizontal, 9)
+            .padding(.vertical, 3.5)
+            .background(color.opacity(0.16), in: Capsule())
+            .foregroundStyle(color)
+    }
+
     /// 主仓卡片:base 目录做头,派生 worktree 树形缩进列出。
-    private func worktreeRepoCard(repoPath: String, items: [WorktreeInfo]) -> some View {
+    private func worktreeRepoCard(
+        repoPath: String, items: [WorktreeInfo],
+        colors: [String: Color], maxSize: Int64
+    ) -> some View {
         let total = worktreeTotal(items)
         return VStack(spacing: 0) {
             HStack(spacing: 8) {
@@ -1175,15 +1216,20 @@ private struct RuleDetailPanel: View {
                     .foregroundStyle(.secondary)
                 Text(URL(fileURLWithPath: repoPath).lastPathComponent)
                     .fontWeight(.semibold)
+                    .lineLimit(1)
+                    .layoutPriority(1)
                 Text(abbreviatePath(repoPath))
                     .font(.caption)
                     .foregroundStyle(.tertiary)
                     .lineLimit(1)
-                Spacer()
+                    .truncationMode(.middle)
+                    .help(repoPath)
+                Spacer(minLength: 10)
                 Text(L("\(items.count) 个 · \(Formatting.bytes(total))"))
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .monospacedDigit()
+                    .fixedSize()
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 10)
@@ -1196,8 +1242,15 @@ private struct RuleDetailPanel: View {
             }
 
             ForEach(items.sorted { ($0.size ?? -1) > ($1.size ?? -1) }) { info in
-                Divider().padding(.leading, 36)
-                worktreeRow(info)
+                Divider().padding(.leading, 34)
+                WorktreeRow(
+                    info: info,
+                    color: colors[info.id] ?? Color.gray.opacity(0.55),
+                    barColor: style.color,
+                    fraction: maxSize > 0 ? CGFloat(info.size ?? 0) / CGFloat(maxSize) : 0,
+                    removing: model.removingWorktreeID == info.id,
+                    deleteDisabled: model.removingWorktreeID != nil,
+                    onDelete: { pendingWorktreeDelete = info })
             }
         }
         .background(Theme.card)
@@ -1207,89 +1260,146 @@ private struct RuleDetailPanel: View {
                 .stroke(Theme.cardStroke))
     }
 
-    private func worktreeRow(_ info: WorktreeInfo) -> some View {
-        HStack(spacing: 12) {
-            Image(systemName: "arrow.turn.down.right")
-                .font(.caption)
-                .foregroundStyle(.tertiary)
-                .padding(.leading, 12)
+    /// 单个 worktree 行:上行「名字 + 分支 + 删了会丢什么」,下行「路径 · 改动时间」。
+    /// 行首圆点取左侧星图该条目的扇区色(列表即图例);行底占比条统一用
+    /// 规则主题色——逐行异色再叠不同宽度会花成一片,试过,不行。
+    /// 名字/分支/徽章严格单行——徽章文字一换行整卡就挤成三层楼,
+    /// 空间不够时分支名从中间省略,徽章 fixedSize 永不折行。
+    private struct WorktreeRow: View {
+        let info: WorktreeInfo
+        let color: Color
+        let barColor: Color
+        let fraction: CGFloat
+        let removing: Bool
+        let deleteDisabled: Bool
+        let onDelete: () -> Void
 
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 6) {
-                    Text(info.repoName).fontWeight(.medium)
-                    // 徽章只回答一件事:删了会丢什么
-                    Text(info.branch ?? L("无分支"))
-                        .font(.caption2)
-                        .padding(.horizontal, 5).padding(.vertical, 1.5)
-                        .background(Theme.badgeFill, in: Capsule())
-                        .foregroundStyle(info.branch == nil ? .orange : .secondary)
-                        .help(info.branch == nil
-                              ? L("游离检出:HEAD 直接指着某个提交,没有分支拴着它")
-                              : L("分支 \(info.branch!) 不会被删除,它上面的提交都还在"))
-                    if info.dirtyFiles > 0 {
-                        worktreeBadge(L("\(info.dirtyFiles) 个改动没提交"), .orange)
-                            .help(L("这些文件改了还没 commit,删掉 worktree 就没了"))
+        @State private var hovering = false
+
+        var body: some View {
+            HStack(spacing: 12) {
+                Circle()
+                    .fill(color)
+                    .frame(width: 8, height: 8)
+
+                VStack(alignment: .leading, spacing: 2.5) {
+                    HStack(spacing: 6) {
+                        Text(info.repoName)
+                            .fontWeight(.medium)
+                            .lineLimit(1)
+                            .layoutPriority(2)
+                        branchChip
+                            .layoutPriority(1)
+                        if info.dirtyFiles > 0 {
+                            badge(L("\(info.dirtyFiles) 个改动没提交"), .orange)
+                                .help(L("这些文件改了还没 commit,删掉 worktree 就没了"))
+                        }
+                        if info.orphanCommits > 0 {
+                            badge(L("\(info.orphanCommits) 个提交只在这里"), .orange)
+                                .help(L("这些提交不在任何分支和远端上,删掉之后没有任何东西指向它们,找不回来"))
+                        }
+                        if !info.isRisky {
+                            badge(L("可安全删除"), .green)
+                                .help(L("没有没提交的改动,提交也都在分支上——分支不会被删,所以什么都不会丢"))
+                        }
                     }
-                    if info.orphanCommits > 0 {
-                        worktreeBadge(L("\(info.orphanCommits) 个提交只在这里"), .orange)
-                            .help(L("这些提交不在任何分支和远端上,删掉之后没有任何东西指向它们,找不回来"))
+                    HStack(spacing: 5) {
+                        Text(abbreviatePath(info.path.path))
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                            .help(info.path.path)
+                        if let modified = info.lastModified {
+                            Text(verbatim: "·")
+                            Text(Formatting.age(since: modified))
+                                .fixedSize()
+                                .help(L("最后一次有文件改动的时间"))
+                        }
                     }
-                    if !info.isRisky {
-                        worktreeBadge(L("可安全删除"), .green)
-                            .help(L("没有没提交的改动,提交也都在分支上——分支不会被删,所以什么都不会丢"))
-                    }
-                    if let modified = info.lastModified {
-                        Text(Formatting.age(since: modified))
-                            .font(.caption2)
-                            .foregroundStyle(.tertiary)
-                            .help(L("最后一次有文件改动的时间"))
-                    }
-                }
-                Text(abbreviatePath(info.path.path))
                     .font(.caption)
                     .foregroundStyle(.tertiary)
-                    .lineLimit(1)
-                    .help(info.path.path)
-            }
+                }
 
-            Spacer(minLength: 12)
+                Spacer(minLength: 12)
 
-            Button {
-                NSWorkspace.shared.activateFileViewerSelecting([info.path])
-            } label: {
-                Image(systemName: "magnifyingglass")
-                    .font(.system(size: 12))
-                    .foregroundStyle(Color.secondary)
-            }
-            .buttonStyle(.borderless)
-            .help(L("在 Finder 中显示"))
-
-            // 尺寸还在算:留个占位,别显示 0 B 骗人
-            Text(info.size.map(Formatting.bytes) ?? L("计算中…"))
-                .monospacedDigit()
-                .foregroundStyle(info.size == nil ? .tertiary : .secondary)
-
-            if model.removingWorktreeID == info.id {
-                ProgressView().controlSize(.small)
-            } else {
                 Button {
-                    pendingWorktreeDelete = info
+                    NSWorkspace.shared.activateFileViewerSelecting([info.path])
                 } label: {
-                    Image(systemName: "trash")
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 12))
                         .foregroundStyle(Color.secondary)
                 }
                 .buttonStyle(.borderless)
-                .disabled(model.removingWorktreeID != nil)
-                .help("git worktree remove")
+                .help(L("在 Finder 中显示"))
+                .opacity(hovering ? 1 : 0)
+
+                // 尺寸还在算:留个占位,别显示 0 B 骗人
+                Text(info.size.map(Formatting.bytes) ?? L("计算中…"))
+                    .monospacedDigit()
+                    .foregroundStyle(info.size == nil ? .tertiary : .secondary)
+                    .fixedSize()
+
+                if removing {
+                    ProgressView().controlSize(.small)
+                } else {
+                    Button(action: onDelete) {
+                        Image(systemName: "trash")
+                            .foregroundStyle(Color.secondary)
+                    }
+                    .buttonStyle(.borderless)
+                    .disabled(deleteDisabled)
+                    .help("git worktree remove")
+                }
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 9)
+            .contentShape(Rectangle())   // 整行可命中,右键任意位置都能出菜单
+            .background(alignment: .leading) {
+                // 与详情条目行同款的占比条,一眼看出谁是大头
+                GeometryReader { geo in
+                    Rectangle()
+                        .fill(barColor.opacity(0.10))
+                        .frame(width: geo.size.width * fraction)
+                }
+                .allowsHitTesting(false)
+            }
+            .background(hovering ? Theme.rowHover : .clear)
+            .onHover { hovering = $0 }
+            .contextMenu {
+                Button(L("在 Finder 中显示")) {
+                    NSWorkspace.shared.activateFileViewerSelecting([info.path])
+                }
             }
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 9)
-        .contentShape(Rectangle())   // 整行可命中,右键任意位置都能出菜单
-        .contextMenu {
-            Button(L("在 Finder 中显示")) {
-                NSWorkspace.shared.activateFileViewerSelecting([info.path])
+
+        /// 分支胶囊:回答「拴着它的分支还在不在」,游离检出(无分支)橙字提醒。
+        private var branchChip: some View {
+            HStack(spacing: 3) {
+                Image(systemName: "arrow.triangle.branch")
+                    .font(.system(size: 8, weight: .semibold))
+                Text(info.branch ?? L("无分支"))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
             }
+            .font(.caption2)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 1.5)
+            .background(Theme.badgeFill, in: Capsule())
+            .foregroundStyle(info.branch == nil ? Color.orange : Color.secondary)
+            .help(info.branch == nil
+                  ? L("游离检出:HEAD 直接指着某个提交,没有分支拴着它")
+                  : L("分支 \(info.branch!) 不会被删除,它上面的提交都还在"))
+        }
+
+        /// 徽章只回答一件事:删了会丢什么。
+        private func badge(_ text: String, _ color: Color) -> some View {
+            Text(text)
+                .font(.caption2)
+                .lineLimit(1)
+                .fixedSize()
+                .padding(.horizontal, 5)
+                .padding(.vertical, 1.5)
+                .background(color.opacity(0.18), in: Capsule())
+                .foregroundStyle(color)
         }
     }
 
@@ -1310,18 +1420,6 @@ private struct RuleDetailPanel: View {
             text += L("\n这个仓库没有配远端,也就没有别处的备份。")
         }
         return text
-    }
-
-    private func worktreeBadge(_ text: String, _ color: Color) -> some View {
-        Text(text)
-            .font(.caption2)
-            .padding(.horizontal, 5).padding(.vertical, 1.5)
-            .background(color.opacity(0.18), in: Capsule())
-            .foregroundStyle(color)
-    }
-
-    private func abbreviatePath(_ path: String) -> String {
-        path.replacingOccurrences(of: NSHomeDirectory(), with: "~")
     }
 
     /// 推荐维护命令卡片:显示命令原文,App 内一键执行。
@@ -1563,6 +1661,10 @@ private struct RuleDetailPanel: View {
         rule.id == "tool.ollama" || rule.id == "xcode.simulator-devices"
             || rule.id == "code.claude-sessions"
     }
+}
+
+private func abbreviatePath(_ path: String) -> String {
+    path.replacingOccurrences(of: NSHomeDirectory(), with: "~")
 }
 
 // MARK: - 详情页条目行
