@@ -239,29 +239,7 @@ enum SunburstPalette {
     }
 
     /// 工具聚焦页条目环最多画多少段,之后并入灰色「其他」。
-    /// entrySegments 与 entryColors 共用,保证图和列表图例同一口径。
     static let detailSegmentLimit = 40
-
-    /// 工具聚焦页各条目扇区的真实填充色(entryID → 颜色),给右栏列表当逐行图例。
-    /// 角度→色相与 entrySegments 同一套推导,饱和/亮度取 SunburstDraw.fillColor
-    /// 的 depth 1 数值(亮/暗各一套),改那两处要同步这里。
-    static func entryColors(for result: RuleScanResult, light: Bool) -> [String: Color] {
-        guard result.totalSize > 0 else { return [:] }
-        let shown = result.entries.prefix(detailSegmentLimit)
-        let largest = shown.first?.size ?? 1
-        let hueOffset = (Double(largest) / Double(result.totalSize) * 2 * .pi / 2) / (2 * Double.pi)
-        var colors: [String: Color] = [:]
-        var angle = -Double.pi / 2
-        for entry in shown {
-            let sweep = Double(entry.size) / Double(result.totalSize) * 2 * .pi
-            colors[entry.id] = Color(
-                hue: positionHue(angle, angle + sweep, offset: hueOffset),
-                saturation: light ? 0.52 : 0.46,
-                brightness: light ? 0.84 : 0.97)
-            angle += sweep
-        }
-        return colors
-    }
 
     /// 分类在总览环上的实际扇区色。饱和度/亮度取
     /// SunburstDraw.fillColor 的 depth 0 数值(亮/暗各一套),改那边要同步这里。

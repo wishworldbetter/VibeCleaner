@@ -600,8 +600,6 @@ private struct RuleDetailPanel: View {
     @State private var imagesExpanded = true
     @State private var containersExpanded = false
     @State private var volumesExpanded = true
-    // 星图扇区色要按亮/暗分别解析(Canvas 不走 NSColor 动态色),列表图例同理
-    @Environment(\.colorScheme) private var colorScheme
 
     private var rule: CleanRule { result.rule }
     private var style: RuleStyle { RuleStyle.style(for: rule) }
@@ -1126,17 +1124,14 @@ private struct RuleDetailPanel: View {
                     .padding(.top, 40)
             } else {
                 // 树形:主仓为 base,其派生 worktree 缩进列出。
-                // 行首圆点/行底占比条取左侧星图对应扇区的真实颜色(DaisyDisk 式逐行图例)
                 let groups = worktreeGroups(list)
-                let colors = SunburstPalette.entryColors(
-                    for: result, light: colorScheme == .light)
                 let maxSize = list.compactMap(\.size).max() ?? 0
                 VStack(alignment: .leading, spacing: 12) {
                     worktreeSummary(list)
                     ForEach(groups, id: \.repoPath) { group in
                         worktreeRepoCard(
                             repoPath: group.repoPath, items: group.items,
-                            colors: colors, maxSize: maxSize)
+                            maxSize: maxSize)
                     }
                 }
                 .confirmationDialog(
@@ -1206,8 +1201,7 @@ private struct RuleDetailPanel: View {
 
     /// 主仓卡片:base 目录做头,派生 worktree 树形缩进列出。
     private func worktreeRepoCard(
-        repoPath: String, items: [WorktreeInfo],
-        colors: [String: Color], maxSize: Int64
+        repoPath: String, items: [WorktreeInfo], maxSize: Int64
     ) -> some View {
         let total = worktreeTotal(items)
         return VStack(spacing: 0) {
@@ -1246,7 +1240,6 @@ private struct RuleDetailPanel: View {
                 Divider().padding(.leading, 34)
                 WorktreeRow(
                     info: info,
-                    color: colors[info.id] ?? Color.gray.opacity(0.55),
                     barColor: style.color,
                     fraction: maxSize > 0 ? CGFloat(info.size ?? 0) / CGFloat(maxSize) : 0,
                     removing: model.removingWorktreeID == info.id,
@@ -1262,13 +1255,12 @@ private struct RuleDetailPanel: View {
     }
 
     /// 单个 worktree 行:上行「名字 + 分支 + 删了会丢什么」,下行「路径 · 改动时间」。
-    /// 行首圆点取左侧星图该条目的扇区色(列表即图例);行底占比条统一用
-    /// 规则主题色——逐行异色再叠不同宽度会花成一片,试过,不行。
+    /// 行首灰色 ↳ 示意「从主仓派生」,行底占比条统一规则主题色——
+    /// 试过行首扇区色圆点 + 逐行异色占比条当星图图例,花成一片,不行。
     /// 名字/分支/徽章严格单行——徽章文字一换行整卡就挤成三层楼,
     /// 空间不够时分支名从中间省略,徽章 fixedSize 永不折行。
     private struct WorktreeRow: View {
         let info: WorktreeInfo
-        let color: Color
         let barColor: Color
         let fraction: CGFloat
         let removing: Bool
@@ -1279,9 +1271,9 @@ private struct RuleDetailPanel: View {
 
         var body: some View {
             HStack(spacing: 12) {
-                Circle()
-                    .fill(color)
-                    .frame(width: 8, height: 8)
+                Image(systemName: "arrow.turn.down.right")
+                    .font(.caption)
+                    .foregroundStyle(.tertiary)
 
                 VStack(alignment: .leading, spacing: 2.5) {
                     HStack(spacing: 6) {
