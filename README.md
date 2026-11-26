@@ -1,8 +1,20 @@
 # VibeCleaner
 
-macOS 开发者缓存清理工具:扫描 Xcode、包管理器、容器工具等产生的缓存垃圾,按安全等级分类,一键清理。纯 Swift + SwiftUI 实现。
+**Reclaim your disk from vibe coding.** A native macOS cleaner for developer caches — Xcode DerivedData, AI coding session logs, git worktrees, browser caches, and more.
 
-## 运行
+为 vibe coding 时代打造的 macOS 磁盘清理工具:Xcode 缓存、AI 编程会话记录、git worktrees、浏览器缓存等,按安全等级分类,一目了然,安全清理。纯 Swift + SwiftUI 实现。
+
+## Download 下载
+
+- 官网 / Website: **[vibecleaner.app](https://vibecleaner.app)**
+- 直接下载 / Direct: **[vibecleaner.app/download](https://vibecleaner.app/download)**
+- 或从本仓库 [Releases](../../releases) 页面下载
+
+Signed & notarized with Developer ID. 已签名并通过 Apple 公证。
+
+## 从源码运行
+
+需要 macOS 15+ 与 Swift 6 工具链(Xcode 16 或更新)。
 
 ```sh
 swift run VibeCleaner
@@ -25,14 +37,28 @@ scripts/package.sh --notarize --dmg    # 再打一个签名 + 公证过的 DMG
 scripts/package.sh --arch arm64        # 只出 Apple Silicon
 ```
 
-首次公证前存一次凭据(进钥匙串,之后不用再输):
+首次公证前存一次凭据(进钥匙串,之后不用再输),再用 `NOTARY_PROFILE` 指向它:
 
 ```sh
-xcrun notarytool store-credentials vibecleaner-notary \
-  --apple-id <Apple ID> --team-id DM5Z8Y9C3V --password <App 专用密码>
+xcrun notarytool store-credentials <凭据名> \
+  --apple-id <Apple ID> --team-id <Team ID> --password <App 专用密码>
+NOTARY_PROFILE=<凭据名> VERSION=x.y.z scripts/package.sh --notarize --dmg
 ```
 
 App 专用密码在 [account.apple.com](https://account.apple.com) 「登录与安全 → App 专用密码」生成。
+
+`CFBundleVersion` 取自 `git rev-list --count HEAD`,Sparkle 靠它比较新旧版本,
+所以**不要改写或压缩 main 的历史**,否则 build 号倒退,已安装的用户收不到更新。
+
+### 自行分发(fork)
+
+`scripts/package.sh` 里有几项是官方发布专用的,自己出包分发前要换掉:
+
+- `BUNDLE_ID`:环境变量覆盖,换成你自己的
+- Info.plist 里的 `SUFeedURL`、`SUPublicEDKey`,以及 `generate_appcast` 的 `--download-url-prefix`:
+  不换的话,你打出的包会去 vibecleaner.app 检查更新、并接受官方签名的更新包。
+  用 Sparkle 自带的 `generate_keys`(在 `.build/artifacts/sparkle/Sparkle/bin/`)生成自己的密钥对
+- `SIGN_IDENTITY`:默认自动取钥匙串里第一张 Developer ID Application 证书
 
 ### 图标
 
@@ -80,3 +106,13 @@ Sources/
 - [ ] node_modules / 本地 DerivedData 深度扫描(npkill 式)
 - [ ] 自定义规则(用户可增删路径)
 - [ ] 定期扫描提醒(菜单栏常驻)
+
+## 商标说明 / Trademarks
+
+界面中的第三方 logo(`Sources/VibeCleanerApp/Resources/BrandIcons/`,由 `scripts/fetch-brand-icons.py` 从 [Iconify](https://iconify.design) 拉取)归各自所有者,仅用于标识对应工具,不代表任何背书或关联。
+
+Third-party logos are trademarks of their respective owners, used for identification only. No endorsement or affiliation is implied.
+
+## License
+
+[GNU General Public License v3.0](LICENSE)

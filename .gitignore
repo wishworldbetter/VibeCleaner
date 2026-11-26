@@ -11,3 +11,4 @@ dist/
 website/*.dmg
 website/*.zip
 website/*.delta
+.wrangler/

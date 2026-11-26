@@ -62,7 +62,7 @@ public enum ClaudeProjects {
 
     /// 「Claude Code 会话记录」规则的条目:一个项目目录一条。
     /// 只统计顶层 *.jsonl(会话本体);memory/ 等子目录不算——它们不是清理对象。
-    /// 名字用会话里的 cwd(真实项目路径),编码目录名(-Users-star-…)人读不了。
+    /// 名字用会话里的 cwd(真实项目路径),编码目录名(-Users-me-…)人读不了。
     /// 请在后台线程调用。
     public static func sessionEntries() -> [ScanEntry] {
         let fileManager = FileManager.default

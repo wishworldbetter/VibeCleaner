@@ -9,14 +9,15 @@
 #   scripts/package.sh --arch arm64        # 只出 Apple Silicon,构建快一半
 #
 # 首次公证前存一次凭据(存在钥匙串,之后不用再输):
-#   xcrun notarytool store-credentials vibecleaner-notary \
-#     --apple-id <你的 Apple ID> --team-id DM5Z8Y9C3V --password <App 专用密码>
+#   xcrun notarytool store-credentials <凭据名> \
+#     --apple-id <你的 Apple ID> --team-id <Team ID> --password <App 专用密码>
+#   之后用 NOTARY_PROFILE=<凭据名> 指向它。
 #   App 专用密码在 https://account.apple.com 「登录与安全 → App 专用密码」生成。
 #
 # 环境变量覆盖:
 #   SIGN_IDENTITY   签名身份,默认自动挑第一张 Developer ID Application
 #   BUNDLE_ID       默认 com.xx.vibecleaner
-#   NOTARY_PROFILE  notarytool 钥匙串凭据名,默认 vibecleaner-notary
+#   NOTARY_PROFILE  notarytool 钥匙串凭据名,默认 claudecodex-notary(维护者自己的)
 #   VERSION         版本号,默认 1.0.0
 
 set -euo pipefail
@@ -143,7 +144,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
     <key>LSMinimumSystemVersion</key>        <string>$MIN_MACOS</string>
     <key>LSApplicationCategoryType</key>     <string>public.app-category.utilities</string>
     <key>NSHighResolutionCapable</key>       <true/>
-    <key>NSHumanReadableCopyright</key>      <string>Copyright © 2026. All rights reserved.</string>
+    <key>NSHumanReadableCopyright</key>      <string>Copyright © 2026 wishworldbetter. Licensed under GPL-3.0.</string>
 ${ICON_ENTRY:+    <key>CFBundleIconFile</key>              <string>$ICON_ENTRY</string>}
     <!-- Sparkle 自动更新:feed 与 EdDSA 公钥(私钥在钥匙串 account=VibeCleaner) -->
     <key>SUFeedURL</key>                     <string>https://vibecleaner.app/appcast.xml</string>
